@@ -1,7 +1,35 @@
+# Rust 构建产物
 /target/
-/1/
-.idea/
+
+# 启动器运行时生成的文件
 /.minecraft/
 /.nrel-cache/
 /.screenshots/
 /config.json
+/nrel.exe
+/nrel-old.exe
+/nrel-new.exe
+
+# 用于对照参考的第三方启动器源码（本地克隆，不进仓库）
+/1/
+
+# 编辑器与 IDE
+.idea/
+.vscode/
+.vs/
+*.aps
+*.suo
+*.user
+*.swp
+*.swo
+*~
+
+# 系统生成
+Thumbs.db
+desktop.ini
+
+# 临时文件与备份
+*.bak
+*.tmp
+*.log
+*.rs.bk
