@@ -369,6 +369,8 @@ struct ProgressInner {
     total: AtomicU64,
     pos: AtomicU64,
     bytes: std::sync::atomic::AtomicBool,
+    /// 批量下载时按字节汇总，单个文件不再重置总量。
+    aggregate: std::sync::atomic::AtomicBool,
     last: Mutex<Option<Instant>>,
     /// 为真时直接输出到 stderr，否则由界面读取并绘制。
     interactive: std::sync::atomic::AtomicBool,
@@ -383,6 +385,7 @@ impl Progress {
                 total: AtomicU64::new(total),
                 pos: AtomicU64::new(0),
                 bytes: std::sync::atomic::AtomicBool::new(bytes),
+                aggregate: std::sync::atomic::AtomicBool::new(false),
                 last: Mutex::new(None),
                 interactive: std::sync::atomic::AtomicBool::new(true),
                 cancel: std::sync::atomic::AtomicBool::new(false),
@@ -433,8 +436,30 @@ impl Progress {
     /// 切换为按文件个数计数。
     pub fn set_counter(&self, total: u64) {
         self.inner.bytes.store(false, Ordering::Relaxed);
+        self.inner.aggregate.store(false, Ordering::Relaxed);
         self.inner.total.store(total, Ordering::Relaxed);
         self.inner.pos.store(0, Ordering::Relaxed);
+    }
+
+    /// 切换为按字节汇总的批量进度：总量由调用方统计，单个文件只累加字节。
+    pub fn set_aggregate(&self, total_bytes: u64) {
+        self.inner.bytes.store(true, Ordering::Relaxed);
+        self.inner.aggregate.store(true, Ordering::Relaxed);
+        self.inner.total.store(total_bytes, Ordering::Relaxed);
+        self.inner.pos.store(0, Ordering::Relaxed);
+    }
+
+    /// 切换为单文件按字节计数。
+    pub fn set_bytes(&self, total: u64) {
+        self.inner.bytes.store(true, Ordering::Relaxed);
+        self.inner.aggregate.store(false, Ordering::Relaxed);
+        self.inner.total.store(total, Ordering::Relaxed);
+        self.inner.pos.store(0, Ordering::Relaxed);
+    }
+
+    /// 是否处于按字节汇总的批量进度模式。
+    pub fn is_aggregate(&self) -> bool {
+        self.inner.aggregate.load(Ordering::Relaxed)
     }
 
     pub fn inc(&self, amount: u64) {
@@ -640,10 +665,12 @@ fn download_once(
         .and_then(|value| value.parse::<u64>().ok())
         .or(task.size);
     if let Some(pb) = pb {
-        if let Some(total) = total {
-            pb.set_total(total);
+        if !pb.is_aggregate() {
+            if let Some(total) = total {
+                pb.set_total(total);
+            }
+            pb.reset();
         }
-        pb.reset();
         pb.set_label(&short_name(&task.path));
     }
 
@@ -716,9 +743,7 @@ pub fn download_one(client: &HttpClient, task: &DownloadTask, label: &str) -> Re
     }
     let pb = shared().unwrap_or_else(|| Progress::file(label));
     pb.set_label(label);
-    if let Some(size) = task.size {
-        pb.set_total(size);
-    }
+    pb.set_bytes(task.size.unwrap_or(0));
     let result = download_retry(client, task, Some(&pb));
     pb.finish();
     result
@@ -733,14 +758,33 @@ pub fn download_many(client: &HttpClient, mut tasks: Vec<DownloadTask>, label: &
     }
 
     let total = tasks.len() as u64;
+    // 所有文件都已知大小时按字节汇总，进度条才能真正按下载量平滑推进。
+    let by_bytes = tasks.iter().all(|task| task.size.is_some());
+    let mut skipped_bytes = 0;
+    if by_bytes {
+        for task in &tasks {
+            if existing_is_ok(task) {
+                skipped_bytes += task.size.unwrap_or(0);
+            }
+        }
+    }
+
     let pb = match shared() {
         Some(pb) => {
-            pb.set_counter(total);
+            if by_bytes {
+                let total_bytes: u64 = tasks.iter().filter_map(|task| task.size).sum();
+                pb.set_aggregate(total_bytes);
+                // 已存在的文件直接计入已完成，避免进度条从 0 重新走一遍。
+                pb.inc(skipped_bytes);
+            } else {
+                pb.set_counter(total);
+            }
             pb.set_label(label);
             pb
         }
         None => Progress::counter(label, total),
     };
+    let aggregate = pb.is_aggregate();
 
     let queue = Arc::new(Mutex::new(tasks.into_iter().collect::<VecDeque<_>>()));
     let errors: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -760,13 +804,16 @@ pub fn download_many(client: &HttpClient, mut tasks: Vec<DownloadTask>, label: &
                     let Some(task) = task else {
                         break;
                     };
-                    if let Err(err) = download_retry(client, &task, None) {
+                    let progress = if aggregate { Some(&pb) } else { None };
+                    if let Err(err) = download_retry(client, &task, progress) {
                         errors
                             .lock()
                             .unwrap()
                             .push(format!("{}\n  {err:#}", task.url));
                     }
-                    pb.inc(1);
+                    if !aggregate {
+                        pb.inc(1);
+                    }
                 }
             });
         }

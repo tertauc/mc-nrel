@@ -6,10 +6,17 @@ use serde::{Deserialize, Serialize};
 use std::time::SystemTime;
 
 use crate::config;
+use crate::logs;
 use crate::mirror::MirrorKind;
 use crate::net;
 
-const CACHE_FILE: &str = "version_manifest_v2.json";
+const CACHE_FILE: &str = "version_manifest_v3.json";
+/// 官方启动器未列出的版本清单（愚人节版本、实验性快照等）。
+/// 依次尝试：zkitefly 的 GitHub Pages、8Mi 国内镜像。
+const UNLISTED_MANIFEST_URLS: [&str; 2] = [
+    "https://zkitefly.github.io/unlisted-versions-of-minecraft/version_manifest.json",
+    "https://alist.8mi.tech/d/mirror/unlisted-versions-of-minecraft/Auto/version_manifest.json",
+];
 /// 缓存有效期：6 小时内直接复用，避免每次启动都等待网络。
 const CACHE_TTL_SECS: u64 = 6 * 60 * 60;
 
@@ -35,6 +42,12 @@ pub struct VersionEntry {
     pub release_time: String,
 }
 
+/// 未列出清单只有版本数组，没有 `latest` 字段。
+#[derive(Debug, Clone, Deserialize)]
+struct UnlistedManifest {
+    versions: Vec<VersionEntry>,
+}
+
 impl VersionManifest {
     pub fn find(&self, id: &str) -> Option<&VersionEntry> {
         self.versions.iter().find(|v| v.id == id)
@@ -50,6 +63,8 @@ impl VersionEntry {
         match self.kind.as_str() {
             "release" => "正式版",
             "snapshot" => "快照",
+            "pending" => "待发布",
+            "unobfuscated" => "未混淆",
             "old_beta" => "远古 Beta",
             "old_alpha" => "远古 Alpha",
             _ => "其他",
@@ -78,10 +93,13 @@ pub fn fetch(
 
     match net::get_text(client, mirror.manifest_url()) {
         Ok(text) => {
-            let manifest: VersionManifest =
+            let mut manifest: VersionManifest =
                 serde_json::from_str(&text).context("解析版本清单失败")?;
+            merge_unlisted(client, &mut manifest);
             let _ = fs::create_dir_all(config::cache_dir());
-            let _ = fs::write(&cache, &text);
+            if let Ok(merged) = serde_json::to_string(&manifest) {
+                let _ = fs::write(&cache, merged);
+            }
             Ok((manifest, false))
         }
         Err(err) => {
@@ -94,8 +112,46 @@ pub fn fetch(
     }
 }
 
-fn cache_is_fresh(path: &Path) -> bool {
-    let Ok(meta) = fs::metadata(path) else {
+/// 把官方未列出的版本（愚人节版本、实验性快照等）并入清单。
+///
+/// 数据来自 zkitefly 整理的 `unlisted-versions-of-minecraft`，
+/// 格式与官方版本清单一致；先试 GitHub Pages，失败再试国内镜像。
+/// 拉取失败只记录日志，不影响正常启动。
+fn merge_unlisted(client: &net::HttpClient, manifest: &mut VersionManifest) {
+    let mut extra: Option<UnlistedManifest> = None;
+    for url in UNLISTED_MANIFEST_URLS {
+        match net::get_text(client, url) {
+            Ok(text) => match serde_json::from_str::<UnlistedManifest>(&text) {
+                Ok(parsed) => {
+                    extra = Some(parsed);
+                    break;
+                }
+                Err(err) => logs::info(format!("解析未列出的版本失败（{url}）：{err:#}")),
+            },
+            Err(err) => logs::info(format!("获取未列出的版本失败（{url}）：{err:#}")),
+        }
+    }
+    let Some(extra) = extra else {
+        logs::info("所有未列出版本源均不可用，已跳过");
+        return;
+    };
+
+    let mut added = 0;
+    for entry in extra.versions {
+        if manifest.contains(&entry.id) {
+            continue;
+        }
+        manifest.versions.push(entry);
+        added += 1;
+    }
+    if added > 0 {
+        // 按发布时间倒序，与官方清单的展示顺序保持一致。
+        manifest.versions.sort_by(|a, b| b.release_time.cmp(&a.release_time));
+        logs::info(format!("已加入 {added} 个官方未列出的版本（UVMC 特供）"));
+    }
+}
+
+fn cache_is_fresh(path: &Path) -> bool {    let Ok(meta) = fs::metadata(path) else {
         return false;
     };
     let Ok(modified) = meta.modified() else {

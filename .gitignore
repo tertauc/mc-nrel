@@ -1,4 +1,7 @@
-/target
+/target/
+/1/
+.idea/
 /.minecraft/
 /.nrel-cache/
+/.screenshots/
 /config.json

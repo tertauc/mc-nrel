@@ -396,7 +396,7 @@ pub fn ensure_installed(
 
     crate::logs::info(format!("检查版本 {}（versions/）", entry.id));
 
-    let version = match read_local_version(&root, &entry.id) {
+    let mut version = match read_local_version(&root, &entry.id) {
         Some(v) => v,
         None => {
             let url = cfg.mirror.rewrite(&entry.url);
@@ -407,6 +407,15 @@ pub fn ensure_installed(
             parsed
         }
     };
+    // 个别未列出版本的清单 id 与 JSON 内的 id 不同（如 2point0_blue / 2.0_blue），
+    // 统一按清单 id 存放与启动，否则后续找 jar 和 natives 会路径不符。
+    if version.id != entry.id {
+        crate::logs::info(format!(
+            "版本内部 id 为 {}，按清单 id {} 安装",
+            version.id, entry.id
+        ));
+        version.id = entry.id.clone();
+    }
 
     if let Some(client_artifact) = version.downloads.as_ref().and_then(|d| d.client.as_ref()) {
         let jar_path = version_jar_path(&root, &entry.id);

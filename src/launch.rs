@@ -241,12 +241,13 @@ pub fn build_command(
         .args(&game_args)
         .current_dir(&root);
 
-    // 游戏运行在独立的控制台中，关闭启动器窗口时不会被一起结束。
+    // 游戏以无控制台方式启动：既不会往启动器所在终端输出日志，
+    // 也不依附启动器的控制台，关闭启动器时游戏不会被一起结束。
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        command.creation_flags(DETACHED_PROCESS);
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
     }
 
     Ok(command)

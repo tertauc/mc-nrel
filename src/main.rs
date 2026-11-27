@@ -47,6 +47,8 @@ struct VersionRow {
     date: String,
     installed: bool,
     local_only: bool,
+    /// 是否来自官方未列出的版本清单（UVMC 特供）。
+    unlisted: bool,
     /// 已安装时对应的版本文件夹名。
     folder: Option<String>,
 }
@@ -168,7 +170,6 @@ fn run(ui: &mut Ui) -> Result<()> {
         if selected >= MAIN_MENU.len() {
             selected = 0;
         }
-        let rows = overview_rows(&cfg, manifest.as_ref());
         let mut items: Vec<String> = MAIN_MENU.iter().map(|item| item.to_string()).collect();
         if let Some(manifest) = manifest.as_ref() {
             items[0] = launch_menu_label(&cfg, manifest);
@@ -180,7 +181,7 @@ fn run(ui: &mut Ui) -> Result<()> {
             Some(action) => action,
             None => {
                 let env = CmdEnv { cfg: &cfg };
-                match main_menu(ui, &rows, &items, &mut selected, &env)? {
+                match main_menu(ui, &cfg, manifest.as_ref(), &items, &mut selected, &env)? {
                     Some(action) => action,
                     // 切换线程等操作需要重新按当前线程的界面状态路由。
                     None => continue,
@@ -487,7 +488,8 @@ const MAIN_HINT: &str = "↑↓/滚轮 选择    Enter/点击 确认    / 命令
 
 fn main_menu(
     ui: &mut Ui,
-    card: &[(&str, String)],
+    cfg: &Config,
+    manifest: Option<&VersionManifest>,
     items: &[String],
     selected: &mut usize,
     env: &CmdEnv,
@@ -496,14 +498,19 @@ fn main_menu(
         if *selected >= items.len() {
             *selected = 0;
         }
+        // 每次重绘都重新读取线程状态，游戏退出后界面能自动更新。
+        let rows = overview_rows(cfg, manifest);
         ui.header("Minecraft 启动器", MAIN_HINT)?;
-        ui.card("", card)?;
+        ui.card("", &rows)?;
         ui.blank()?;
         ui.menu(items, *selected)?;
         ui.footer(MAIN_HINT, false)?;
         ui.flush()?;
 
-        let event = ui.wait()?;
+        // 空闲时定时重绘，确保游戏进程状态变化能反映到界面上。
+        let Some(event) = ui.poll_event(Duration::from_millis(800))? else {
+            continue;
+        };
         if let Some(result) = maybe_command(ui, &event, env, true)? {
             match result {
                 CommandResult::Action(action) => return Ok(Some(action)),
@@ -975,7 +982,10 @@ fn install_with_screen(
     };
 
     let mut cancelled = false;
-    let mut last_draw: Option<(String, u64, u64, bool, u16, u16)> = None;
+    // 显示进度：跟随真实进度平滑追赶，真实进度停滞时也停下。
+    let mut shown = 0.0f64;
+    let mut last_tick = std::time::Instant::now();
+    let mut last_draw: Option<(String, u64, bool, u16, u16)> = None;
     let result = loop {
         if worker.is_finished() {
             break worker
@@ -983,13 +993,37 @@ fn install_with_screen(
                 .unwrap_or_else(|_| Err(anyhow::anyhow!("安装线程异常结束")));
         }
         let (label, done, total) = progress.snapshot();
-        let key = (label, done, total, cancelled, ui.width(), ui.height());
+        let target = if total > 0 {
+            (done as f64 / total as f64).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+
+        let now = std::time::Instant::now();
+        let dt = now.duration_since(last_tick).as_secs_f64().min(0.5);
+        last_tick = now;
+        if target > shown {
+            // 差距越大追得越快，接近真实进度时自然减速，避免数字乱跳。
+            let step = (target - shown) * (1.0 - (-dt / 0.25).exp());
+            shown = (shown + step).min(target);
+        }
+        if target >= 1.0 {
+            shown = 1.0;
+        }
+
+        let key = (
+            label,
+            (shown * 1000.0) as u64,
+            cancelled,
+            ui.width(),
+            ui.height(),
+        );
         // 内容没变化就不重绘，减少闪动。
         if last_draw.as_ref() != Some(&key) {
-            draw_install_screen(ui, &key.0, done, total, &entry.id, cancelled)?;
+            draw_install_screen(ui, &key.0, shown, &entry.id, cancelled)?;
             last_draw = Some(key);
         }
-        let Some(event) = ui.poll_event(Duration::from_millis(150))? else {
+        let Some(event) = ui.poll_event(Duration::from_millis(100))? else {
             continue;
         };
         match event {
@@ -1042,8 +1076,7 @@ fn install_with_screen(
 fn draw_install_screen(
     ui: &mut Ui,
     label: &str,
-    done: u64,
-    total: u64,
+    ratio: f64,
     version: &str,
     cancelling: bool,
 ) -> Result<()> {
@@ -1052,18 +1085,20 @@ fn draw_install_screen(
     ui.line(&format!("  {label}"))?;
     ui.blank()?;
 
-    let width = (ui.width() as usize).saturating_sub(8).clamp(20, 50);
-    let (percent, filled) = if total > 0 {
-        let percent = done.saturating_mul(100).checked_div(total).unwrap_or(0).min(100);
-        (percent, (percent as usize * width) / 100)
+    let width = (ui.width() as usize).saturating_sub(16).clamp(16, 44);
+    let ratio = ratio.clamp(0.0, 1.0);
+    let percent = ratio * 100.0;
+    let filled = ((ratio * width as f64) as usize).min(width);
+
+    let mut bar = String::from("  [");
+    if filled < width {
+        bar.push_str(&"=".repeat(filled));
+        bar.push('>');
+        bar.push_str(&".".repeat(width - filled - 1));
     } else {
-        (0, 0)
-    };
-    let bar = format!(
-        "  {}{}  {percent}%",
-        "█".repeat(filled),
-        "░".repeat(width - filled)
-    );
+        bar.push_str(&"=".repeat(width));
+    }
+    bar.push_str(&format!("] {percent:>5.1}%"));
     ui.line(&bar)?;
     ui.blank()?;
     if cancelling {
@@ -1226,13 +1261,8 @@ fn start_game(
             }
         });
     }
-    ui.notice(
-        "游戏运行中",
-        &format!(
-            "版本 {} 正在运行（PID {pid}）。\n\n启动器已回到界面，可继续使用 / 命令（/thread 查看线程状态）。",
-            version.id
-        ),
-    )
+    logs::info(format!("游戏已在后台启动（PID {pid}），回到主界面"));
+    Ok(())
 }
 
 fn choose_java(ui: &mut Ui, cfg: &mut Config, required: u32) -> Result<Option<java::JavaInfo>> {
@@ -1298,6 +1328,7 @@ fn collect_versions(root: &Path, manifest: &VersionManifest) -> Vec<VersionRow> 
                 date: entry.date(),
                 installed: local.is_some_and(|local| local.installed),
                 local_only: false,
+                unlisted: entry.url.contains("unlisted-versions-of-minecraft"),
                 folder: local.map(|local| local.folder.clone()),
             }
         })
@@ -1315,6 +1346,7 @@ fn collect_versions(root: &Path, manifest: &VersionManifest) -> Vec<VersionRow> 
             kind,
             date: "本地文件".to_string(),
             local_only: true,
+            unlisted: false,
         });
     }
 
@@ -1378,6 +1410,9 @@ fn choose_version(
                     _ => row.id.clone(),
                 };
                 let mut suffix = String::new();
+                if row.unlisted {
+                    suffix.push_str("  UVMC 特供");
+                }
                 if row.local_only {
                     suffix.push_str("  ◆ 本地");
                 }
