@@ -35,12 +35,12 @@ use crate::net::HttpClient;
 use crate::ui::{Ui, UiEvent};
 
 const MAIN_MENU: [&str; 6] = [
-    "启动游戏",
-    "选择版本",
-    "账户管理",
-    "启动器设置",
-    "Minecraft 最新版内容",
-    "退出",
+    "menu.launch_game",
+    "menu.select_version",
+    "menu.account",
+    "menu.settings",
+    "menu.news",
+    "menu.exit",
 ];
 
 /// 版本选择列表中的一行（官方清单版本 + 本地已有版本）。
@@ -72,11 +72,11 @@ impl VersionScope {
         }
     }
 
-    fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            Self::All => "全部",
-            Self::Installed => "已安装",
-            Self::Local => "本地",
+            Self::All => lang::t("common.all"),
+            Self::Installed => lang::t("common.installed"),
+            Self::Local => lang::t("common.local"),
         }
     }
 
@@ -159,9 +159,10 @@ fn run(ui: &mut Ui) -> Result<()> {
         Ok(manifest) => Some(manifest),
         Err(err) => {
             ui.alert(
-                "获取版本列表失败",
+                &lang::t("update.fetch_failed"),
                 &format!(
-                    "{err:#}\n\n可以在“启动器设置”里切换下载源，再使用“刷新版本列表”重试。"
+                    "{err:#}\n\n{}",
+                    lang::t("update.retry_hint")
                 ),
             )?;
             None
@@ -178,7 +179,7 @@ fn run(ui: &mut Ui) -> Result<()> {
         if selected >= MAIN_MENU.len() {
             selected = 0;
         }
-        let mut items: Vec<String> = MAIN_MENU.iter().map(|item| item.to_string()).collect();
+        let mut items: Vec<String> = MAIN_MENU.iter().map(|item| lang::t(item)).collect();
         if let Some(manifest) = manifest.as_ref() {
             items[0] = launch_menu_label(&cfg, manifest);
         }
@@ -266,7 +267,7 @@ fn run(ui: &mut Ui) -> Result<()> {
                         Ok(fresh) => manifest = Some(fresh),
                         Err(err) => {
                             ui.alert(
-                                "切换下载源后获取版本列表失败",
+                                &lang::t("update.switch_failed"),
                                 &format!("{err:#}"),
                             )?;
                             manifest = None;
@@ -276,7 +277,7 @@ fn run(ui: &mut Ui) -> Result<()> {
             }
             Err(err) => {
                 logs::error(format!("{err:#}"));
-                ui.alert("操作未完成", &format!("{err:#}"))?
+                ui.alert(&lang::t("dialog.operation_failed"), &format!("{err:#}"))?
             }
         }
     }
@@ -297,15 +298,15 @@ enum MainAction {
 }
 
 impl MainAction {
-    fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            Self::Launch => "启动游戏",
-            Self::Versions => "选择版本",
-            Self::Account => "账户管理",
-            Self::Settings => "启动器设置",
-            Self::News => "Minecraft 最新版内容",
-            Self::Refresh => "刷新版本列表",
-            Self::Exit => "退出",
+            Self::Launch => lang::t("menu.launch_game"),
+            Self::Versions => lang::t("menu.select_version"),
+            Self::Account => lang::t("menu.account"),
+            Self::Settings => lang::t("menu.settings"),
+            Self::News => lang::t("menu.news"),
+            Self::Refresh => lang::t("menu.refresh_versions"),
+            Self::Exit => lang::t("menu.exit"),
         }
     }
 }
@@ -343,13 +344,13 @@ enum ThreadScreen {
 }
 
 impl ThreadScreen {
-    fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            Self::Main => "主界面",
-            Self::Versions => "版本选择",
-            Self::Account => "账户管理",
-            Self::Settings => "启动器设置",
-            Self::News => "Minecraft 最新版内容",
+            Self::Main => lang::t("common.main_screen"),
+            Self::Versions => lang::t("common.version_select"),
+            Self::Account => lang::t("menu.account"),
+            Self::Settings => lang::t("menu.settings"),
+            Self::News => lang::t("menu.news"),
         }
     }
 
@@ -386,7 +387,7 @@ fn init_threads() {
 
 fn new_thread() -> LauncherThread {
     LauncherThread {
-        status: Arc::new(Mutex::new("空闲".to_string())),
+        status: Arc::new(Mutex::new(lang::t("common.idle"))),
         screen: ThreadScreen::Main,
         handle: None,
     }
@@ -437,16 +438,18 @@ fn thread_status(index: usize) -> String {
         .unwrap()
         .get(index)
         .map(|thread| thread.status.lock().unwrap().clone())
-        .unwrap_or_else(|| "空闲".to_string())
+        .unwrap_or_else(|| lang::t("common.idle"))
 }
 
 fn thread_label() -> String {
     let index = ACTIVE_THREAD.load(Ordering::SeqCst);
+    let screen = active_screen().label();
     format!(
-        "线程 {}（{}·{}）",
+        "{} {}（{}·{}）",
+        lang::t("home.thread"),
         index + 1,
         thread_status(index),
-        active_screen().label()
+        screen
     )
 }
 
@@ -458,12 +461,14 @@ fn threads_report() -> String {
         let marker = if index == active { "▶ " } else { "  " };
         let status = thread.status.lock().unwrap().clone();
         text.push_str(&format!(
-            "{marker}线程 {}    {status}    界面：{}\n",
+            "{marker}{} {}    {status}    {}：{}\n",
+            lang::t("home.thread"),
             index + 1,
+            lang::t("common.interface"),
             thread.screen.label()
         ));
     }
-    text.push_str("\n/thread new 新建线程（/t new）    /thread N 切换线程（/t N）    /thread del N 删除线程（/t del N）");
+    text.push_str(&format!("\n{}", lang::t("command.thread_footer")));
     text
 }
 
@@ -495,7 +500,9 @@ fn delete_thread(index: usize) -> Result<usize> {
         bail!("线程 {} 不存在", index + 1);
     }
     let status = list[index].status.lock().unwrap().clone();
-    if status.starts_with("启动中") || status.starts_with("运行中") {
+    let starting = lang::t("common.starting");
+    let running = lang::t("common.running");
+    if status.starts_with(&starting) || status.starts_with(&running) {
         bail!("线程 {} 正在运行游戏，无法删除", index + 1);
     }
     let len = list.len();
@@ -509,7 +516,7 @@ fn delete_thread(index: usize) -> Result<usize> {
     Ok(active)
 }
 
-const MAIN_HINT: &str = "↑↓/滚轮 选择    Enter/点击 确认    / 命令";
+const MAIN_HINT: &str = "hint.main";
 
 fn main_menu(
     ui: &mut Ui,
@@ -525,11 +532,11 @@ fn main_menu(
         }
         // 每次重绘都重新读取线程状态，游戏退出后界面能自动更新。
         let rows = overview_rows(cfg, manifest);
-        ui.header("Minecraft 启动器", MAIN_HINT)?;
+        ui.header(&lang::t("home.title"), &lang::t(MAIN_HINT))?;
         ui.card("", &rows)?;
         ui.blank()?;
         ui.menu(items, *selected)?;
-        ui.footer(MAIN_HINT, false)?;
+        ui.footer(&lang::t(MAIN_HINT), false)?;
         ui.flush()?;
 
         // 空闲时定时重绘，确保游戏进程状态变化能反映到界面上。
@@ -578,7 +585,7 @@ fn command_mode(ui: &mut Ui) -> Result<Option<String>> {
     loop {
         let caret = if blink { "▏" } else { " " };
         ui.prompt_line(&format!("  {buffer}{caret}"))?;
-        ui.status_line("  命令模式    Enter 执行    Esc 取消    /help 查看命令", false)?;
+        ui.status_line(&lang::t("dialog.command_mode"), false)?;
         ui.flush()?;
 
         let Some(event) = ui.poll_event(ui::BLINK_INTERVAL)? else {
@@ -692,48 +699,33 @@ fn dispatch_command(
 
     match cmd {
         "/help" | "/h" | "/?" => {
-            ui.notice(
-                "命令帮助",
-                "/help       显示本帮助\n\
-                 /quit       退出启动器（别名 /q、/exit）\n\
-                 /main       返回主界面\n\
-                 /launch     启动当前版本（别名 /l）\n\
-                 /versions   打开版本选择（别名 /v）\n\
-                 /account    打开账户管理（别名 /a）\n\
-                 /settings   打开启动器设置（别名 /s）\n\
-                 /news       打开 Minecraft 最新版内容（别名 /n）\n\
-                 /refresh    刷新版本列表（别名 /r）\n\
-                 /thread     查看所有启动器线程（别名 /t）\n\
-                 /thread new 新建线程并切换过去（/t new）\n\
-                 /thread N   切换到第 N 个线程（/t N）\n\
-                 /thread del N 删除空闲线程（/t del N）\n\
-                 /version    查看启动器版本与目录\n\
-                 /dir        查看游戏目录",
-            )?;
+            ui.notice(&lang::t("dialog.command_help"), &lang::t("command.help"))?;
         }
         "/version" => {
             ui.notice(
-                "版本信息",
+                &lang::t("dialog.version_info"),
                 &format!(
-                    "NREL 启动器 v{}\n游戏目录：{}\n{}",
+                    "NREL v{}\n{}：{}\n{}",
                     env!("CARGO_PKG_VERSION"),
+                    lang::t("home.game_dir"),
                     env.cfg.game_dir().display(),
                     thread_label()
                 ),
             )?;
         }
         "/dir" => {
-            ui.notice("游戏目录", &env.cfg.game_dir().display().to_string())?;
+            ui.notice(&lang::t("home.game_dir"), &env.cfg.game_dir().display().to_string())?;
         }
         "/thread" | "/threads" | "/t" | "/th" => {
-            ui.notice("启动器线程", &threads_report())?;
+            ui.notice(&lang::t("dialog.threads"), &threads_report())?;
         }
         "/thread new" => {
             let index = create_thread();
             logs::info(format!("新建启动器线程 {}", index + 1));
+            let created = lang::t("dialog.thread_created").replacen("{}", &(index + 1).to_string(), 1);
             ui.notice(
-                "新建线程",
-                &format!("已创建并切换到线程 {}。\n\n{}", index + 1, threads_report()),
+                &lang::t("dialog.new_thread"),
+                &format!("{created}\n\n{}", threads_report()),
             )?;
             return Ok(CommandResult::Main);
         }
@@ -742,20 +734,21 @@ fn dispatch_command(
             match value.parse::<usize>() {
                 Ok(number) if number >= 1 => match delete_thread(number - 1) {
                     Ok(_) => {
+                        let deleted = lang::t("dialog.thread_deleted").replacen("{}", &number.to_string(), 1);
                         ui.notice(
-                            "删除线程",
-                            &format!("已删除线程 {number}。\n\n{}", threads_report()),
+                            &lang::t("dialog.delete_thread"),
+                            &format!("{deleted}\n\n{}", threads_report()),
                         )?;
                         return Ok(CommandResult::Main);
                     }
                     Err(err) => {
-                        ui.alert("无法删除线程", &format!("{err:#}"))?;
+                        ui.alert(&lang::t("error.cannot_delete_thread"), &format!("{err:#}"))?;
                     }
                 },
                 _ => {
                     ui.notice(
-                        "命令用法",
-                        "/thread del N 删除第 N 个空闲线程（/t del N）",
+                        &lang::t("dialog.command_usage"),
+                        &lang::t("command.thread_del_usage"),
                     )?;
                 }
             }
@@ -765,29 +758,31 @@ fn dispatch_command(
             match value.parse::<usize>() {
                 Ok(number) if number >= 1 => match switch_thread(number - 1) {
                     Ok(index) => {
+                        let switched = lang::t("dialog.thread_switched").replacen("{}", &(index + 1).to_string(), 1);
                         ui.notice(
-                            "切换线程",
-                            &format!("已切换到线程 {}。\n\n{}", index + 1, threads_report()),
+                            &lang::t("dialog.switch_thread"),
+                            &format!("{switched}\n\n{}", threads_report()),
                         )?;
                         return Ok(CommandResult::Main);
                     }
                     Err(err) => {
-                        ui.alert("无法切换线程", &format!("{err:#}"))?;
+                        ui.alert(&lang::t("error.cannot_switch_thread"), &format!("{err:#}"))?;
                     }
                 },
                 _ => {
                     ui.notice(
-                        "命令用法",
-                        "/thread new 新建线程（/t new）\n/thread N 切换到第 N 个线程（/t N）\n/thread del N 删除第 N 个空闲线程（/t del N）",
+                        &lang::t("dialog.command_usage"),
+                        &lang::t("command.thread_usage"),
                     )?;
                 }
             }
         }
         _ => {
             ui.alert(
-                "未知命令",
+                &lang::t("dialog.unknown_command"),
                 &format!(
-                    "{cmd}\n\n输入 /help 查看可用命令。",
+                    "{cmd}\n\n{}",
+                    lang::t("dialog.unknown_hint")
                 ),
             )?;
         }
@@ -798,13 +793,13 @@ fn dispatch_command(
 fn load_manifest(ui: &mut Ui, client: &HttpClient, cfg: &Config, force: bool) -> Result<VersionManifest> {
     ui.begin_work(
         if force {
-            "正在刷新版本列表"
+            lang::t("update.refreshing")
         } else {
-            "正在获取版本列表"
+            lang::t("update.fetching")
         },
-        format!("下载源：{}", cfg.mirror.label()),
+        format!("{}：{}", lang::t("home.download_source"), cfg.mirror.label()),
     )?;
-    ui.work_line("正在连接版本服务器…")?;
+    ui.work_line(&lang::t("update.connecting"))?;
     ui.flush()?;
     logs::info(format!(
         "{}版本列表（下载源：{}）",
@@ -827,8 +822,8 @@ fn refresh_manifest(ui: &mut Ui, client: &HttpClient, cfg: &Config) -> Result<Ve
 
 fn missing_manifest(ui: &mut Ui) -> Result<()> {
     ui.alert(
-        "尚未获取版本列表",
-        "请先在“启动器设置”中选择可用的下载源，再使用“刷新版本列表”。",
+        &lang::t("update.not_fetched_title"),
+        &lang::t("update.source_hint"),
     )
 }
 
@@ -846,13 +841,13 @@ fn menu_loop(
 ) -> Result<Option<usize>> {
     let mut selected = initial.min(items.len().saturating_sub(1));
     loop {
-        ui.header(title, hint)?;
+        ui.header(&lang::t(title), &lang::t(hint))?;
         if !card.is_empty() {
             ui.card("", card)?;
             ui.blank()?;
         }
         ui.menu(items, selected)?;
-        ui.footer(hint, back)?;
+        ui.footer(&lang::t(hint), back)?;
         ui.flush()?;
 
         let event = ui.wait()?;
@@ -883,15 +878,15 @@ fn menu_loop(
 fn news_menu(ui: &mut Ui, cfg: &Config, manifest: &VersionManifest) -> Result<()> {
     let options = news_options(manifest);
     if options.is_empty() {
-        ui.alert("Minecraft 最新版内容", "版本列表里暂时没有可用的正式版或预览版本。")?;
+        ui.alert(&lang::t("menu.news"), &lang::t("news.empty"))?;
         return Ok(());
     }
     let items: Vec<String> = options.iter().map(|(label, _)| label.clone()).collect();
     let env = CmdEnv { cfg };
     let Some(index) = menu_loop(
         ui,
-        "Minecraft 最新版内容",
-        "↑↓/滚轮 选择    Enter/点击 选择内容来源    Esc 返回",
+        "menu.news",
+        "hint.news",
         true,
         &[],
         &items,
@@ -903,8 +898,11 @@ fn news_menu(ui: &mut Ui, cfg: &Config, manifest: &VersionManifest) -> Result<()
     };
     let (label, id) = &options[index.min(options.len() - 1)];
 
-    let sources = vec!["官网更新日志".to_string(), "Minecraft Wiki".to_string()];
-    let Some(source) = ui.pick(label, "选择要打开的内容来源", &sources, 0)? else {
+    let sources = vec![
+        lang::t("news.official_changelog_alt"),
+        lang::t("news.minecraft_wiki"),
+    ];
+    let Some(source) = ui.pick(label, &lang::t("news.choose_source"), &sources, 0)? else {
         return Ok(());
     };
     let url = if source == 0 {
@@ -937,12 +935,12 @@ fn news_options(manifest: &VersionManifest) -> Vec<(String, String)> {
         let base = preview_base(&preview.id);
         if base != manifest.latest.release && !manifest.contains(base) {
             let mut options = vec![(
-                format!("{}（{}）", lang::tr("最新预览版"), preview.id),
+                format!("{}（{}）", lang::t("version.latest_preview"), preview.id),
                 preview.id.clone(),
             )];
             if let Some(release) = release {
                 options.push((
-                    format!("{}（{}）", lang::tr("最新正式版"), release.id),
+                    format!("{}（{}）", lang::t("version.latest_release"), release.id),
                     release.id.clone(),
                 ));
             }
@@ -952,7 +950,7 @@ fn news_options(manifest: &VersionManifest) -> Vec<(String, String)> {
 
     match release {
         Some(release) => vec![(
-            format!("{}（{}）", lang::tr("最新正式版"), release.id),
+            format!("{}（{}）", lang::t("version.latest_release"), release.id),
             release.id.clone(),
         )],
         None => Vec::new(),
@@ -1104,31 +1102,31 @@ fn url_encode(text: &str) -> String {
 
 fn overview_rows(cfg: &Config, manifest: Option<&VersionManifest>) -> Vec<(&'static str, String)> {
     let mut rows: Vec<(&'static str, String)> = vec![
-        ("账户", cfg.account_label()),
-        ("线程", thread_label()),
+        ("home.account", cfg.account_label()),
+        ("home.thread", thread_label()),
     ];
     match manifest {
         Some(manifest) => {
             let id = current_version_id(cfg, manifest);
             let installed = if install::is_version_installed(&cfg.game_dir(), &id) {
-                "已安装"
+                lang::t("common.installed")
             } else {
-                "未安装"
+                lang::t("common.not_installed")
             };
-            rows.push(("当前版本", format!("{id}（{installed}）")));
-            rows.push(("最新正式版", manifest.latest.release.clone()));
-            rows.push(("最新快照", manifest.latest.snapshot.clone()));
+            rows.push(("home.current_version", format!("{id}（{installed}）")));
+            rows.push(("version.latest_release", manifest.latest.release.clone()));
+            rows.push(("version.latest_snapshot", manifest.latest.snapshot.clone()));
         }
-        None => rows.push(("版本列表", "未获取，请刷新".to_string())),
+        None => rows.push(("home.version_list", lang::t("home.not_fetched"))),
     }
-    rows.push(("内存", memory_label(cfg)));
-    rows.push(("下载源", cfg.mirror.label().to_string()));
-    rows.push(("游戏目录", cfg.game_dir().display().to_string()));
-    rows.push(("版本隔离", cfg.isolation_label().to_string()));
+    rows.push(("home.memory", memory_label(cfg)));
+    rows.push(("home.download_source", cfg.mirror.label()));
+    rows.push(("home.game_dir", cfg.game_dir().display().to_string()));
+    rows.push(("home.isolation", cfg.isolation_label()));
     let log_name = logs::path()
         .and_then(|path| path.file_name().map(|name| name.to_string_lossy().to_string()))
-        .unwrap_or_else(|| "不可用".to_string());
-    rows.push(("日志", log_name));
+        .unwrap_or_else(|| lang::t("common.unavailable"));
+    rows.push(("home.log", log_name));
     rows
 }
 
@@ -1152,7 +1150,7 @@ fn launch_menu_label(cfg: &Config, manifest: &VersionManifest) -> String {
         .find(|local| local.id == id && local.installed)
         .or_else(|| locals.iter().find(|local| local.id == id))
         .map(|local| local.folder.clone());
-    let launch = lang::tr("启动游戏");
+    let launch = lang::t("menu.launch_game");
     match folder {
         Some(folder) => format!("{launch} - {id} ({folder})"),
         None => format!("{launch} - {id}"),
@@ -1161,15 +1159,15 @@ fn launch_menu_label(cfg: &Config, manifest: &VersionManifest) -> String {
 
 fn memory_label(cfg: &Config) -> String {
     match cfg.memory_mb {
-        Some(memory) => format!("{memory} MB（手动）"),
-        None => format!("{} MB（自动）", cfg.effective_memory_mb()),
+        Some(memory) => format!("{memory} MB（{}）", lang::t("common.manual")),
+        None => format!("{} MB（{}）", cfg.effective_memory_mb(), lang::t("common.auto")),
     }
 }
 
 fn java_label(cfg: &Config) -> String {
     match &cfg.java_path {
-        Some(path) => format!("手动 · {path}"),
-        None => "自动选择".to_string(),
+        Some(path) => format!("{} · {path}", lang::t("common.manual")),
+        None => lang::t("common.auto_select"),
     }
 }
 
@@ -1187,14 +1185,16 @@ fn check_update(ui: &mut Ui, client: &HttpClient, cfg: &Config) -> Result<()> {
     logs::info(format!("发现新版本 {}", release.version));
 
     if cfg.update_mode == UpdateMode::Ask {
-        let choices = vec!["稍后".to_string(), format!("更新到 {}", release.version)];
+        let choices = vec![
+            lang::t("common.later"),
+            format!("{} {}", lang::t("update.to_version"), release.version),
+        ];
+        let message = lang::t("update.dialog_message")
+            .replacen("{}", env!("CARGO_PKG_VERSION"), 1)
+            .replacen("{}", &release.version, 1);
         let Some(choice) = ui.pick(
-            "发现新版本",
-            &format!(
-                "当前版本 {}，最新版本 {}",
-                env!("CARGO_PKG_VERSION"),
-                release.version
-            ),
+            &lang::t("update.new_version"),
+            &message,
             &choices,
             1,
         )?
@@ -1206,13 +1206,18 @@ fn check_update(ui: &mut Ui, client: &HttpClient, cfg: &Config) -> Result<()> {
         }
     }
 
-    ui.begin_work("正在更新启动器", format!("下载 {}", release.version))?;
+    ui.begin_work(
+        lang::t("update.title"),
+        format!("{} {}", lang::t("install.download"), release.version),
+    )?;
     ui.flush()?;
     if let Err(err) = update::install(client, &release) {
         logs::error(format!("更新失败：{err:#}"));
-        ui.alert("更新失败", &format!("{err:#}"))?;
+        ui.alert(&lang::t("update.failed"), &format!("{err:#}"))?;
         return Ok(());
     }
+    // 启动器已更新：把下载过的语言文件同步到新版本，避免沿用旧文案。
+    lang::refresh_cached(client);
     RELAUNCH.store(true, Ordering::SeqCst);
     Ok(())
 }
@@ -1225,7 +1230,7 @@ fn install_with_screen(
     entry: &VersionEntry,
 ) -> Result<VersionJson> {
     let installed_before = install::is_version_installed(&cfg.game_dir(), &entry.id);
-    let progress = net::begin_shared(&format!("准备安装 {}", entry.id));
+    let progress = net::begin_shared(&format!("{} {}", lang::t("install.title"), entry.id));
     let worker = {
         let client = client.clone();
         let cfg = cfg.clone();
@@ -1297,8 +1302,8 @@ fn install_with_screen(
                             }
                             "/help" | "/h" | "/?" => {
                                 ui.notice(
-                                    "下载中的命令",
-                                    "/cancel 取消下载\n/quit 退出启动器\n/help 查看帮助",
+                                    &lang::t("dialog.downloading_commands"),
+                                    &lang::t("command.cancel_help"),
                                 )?;
                             }
                             _ => {}
@@ -1332,7 +1337,7 @@ fn draw_install_screen(
     version: &str,
     cancelling: bool,
 ) -> Result<()> {
-    ui.header("安装游戏", version)?;
+    ui.header(&lang::t("install.title"), version)?;
     ui.blank()?;
     ui.line(&format!("  {label}"))?;
     ui.blank()?;
@@ -1354,13 +1359,13 @@ fn draw_install_screen(
     ui.line(&bar)?;
     ui.blank()?;
     if cancelling {
-        ui.dim_line("  正在取消，请稍候…")?;
+        ui.dim_line(&lang::t("install.cancelling"))?;
     } else {
-        ui.dim_line("  Esc 取消下载    / 命令")?;
+        ui.dim_line(&lang::t("hint.cancel"))?;
     }
     ui.blank()?;
-    ui.menu(&["取消下载".to_string()], 0)?;
-    ui.footer("↑↓/滚轮 选择    Enter/点击 取消下载    Esc 取消    / 命令", false)
+    ui.menu(&[lang::t("install.cancel_download")], 0)?;
+    ui.footer(&lang::t("hint.install"), false)
 }
 
 fn start_game(
@@ -1370,13 +1375,13 @@ fn start_game(
     manifest: &VersionManifest,
 ) -> Result<()> {
     let id = current_version_id(cfg, manifest);
-    set_thread_status(format!("启动中：{id}"));
+    set_thread_status(format!("{}：{id}", lang::t("common.starting")));
 
     if cfg.login_mode == LoginMode::Offline && cfg.username.trim().is_empty() {
-        set_thread_status("空闲".to_string());
+        set_thread_status(lang::t("common.idle"));
         ui.alert(
-            "还没有离线用户名",
-            "请先在“账户管理”中设置用户名，或登录微软账户。",
+            &lang::t("error.no_offline_name"),
+            &lang::t("account.set_username_msg"),
         )?;
         return Ok(());
     }
@@ -1389,8 +1394,8 @@ fn start_game(
         cfg.version_game_dir(&id).display()
     ));
     ui.begin_work(
-        "准备启动 Minecraft",
-        format!("版本 {id}"),
+        lang::t("install.preparing"),
+        format!("{} {id}", lang::t("home.version")),
     )?;
     ui.flush()?;
 
@@ -1422,13 +1427,13 @@ fn start_game(
         Ok(java) => java,
         Err(err) => {
             ui.alert(
-                "自动选择 Java 失败",
-                &format!("{err:#}\n\n请手动选择一个可用的 Java 运行环境。"),
+                &lang::t("java.auto_failed"),
+                &format!("{err:#}\n\n{}", lang::t("java.manual_hint")),
             )?;
             match choose_java(ui, cfg, required)? {
                 Some(java) => java,
                 None => {
-                    set_thread_status("空闲".to_string());
+                    set_thread_status(lang::t("common.idle"));
                     return Ok(());
                 }
             }
@@ -1436,14 +1441,11 @@ fn start_game(
     };
 
     if java.major < required {
-        ui.alert(
-            "Java 版本过低",
-            &format!(
-                "该版本需要 Java {required} 或更高，而所选 Java 为 {}。\n请在“启动器设置 → Java 运行环境”中更换。",
-                java.major
-            ),
-        )?;
-        set_thread_status("空闲".to_string());
+        let message = lang::t("java.required_hint")
+            .replacen("{}", &required.to_string(), 1)
+            .replacen("{}", &java.major.to_string(), 1);
+        ui.alert(&lang::t("java.too_old"), &message)?;
+        set_thread_status(lang::t("common.idle"));
         return Ok(());
     }
     logs::info(format!(
@@ -1454,7 +1456,7 @@ fn start_game(
     ));
 
     let Some(session) = ensure_session(ui, client, cfg)? else {
-        set_thread_status("空闲".to_string());
+        set_thread_status(lang::t("common.idle"));
         return Ok(());
     };
 
@@ -1464,12 +1466,11 @@ fn start_game(
         format!("{} × {}", cfg.width, cfg.height)
     };
     ui.begin()?;
-    ui.line(&format!(
-        "  正在启动 {}（Java {}，{} MB）…",
-        version.id,
-        java.label(),
-        cfg.effective_memory_mb()
-    ))?;
+    let starting = lang::t("install.starting")
+        .replacen("{}", &version.id, 1)
+        .replacen("{}", &java.label(), 1)
+        .replacen("{}", &cfg.effective_memory_mb().to_string(), 1);
+    ui.line(&format!("  {starting}"))?;
     ui.flush()?;
 
     // 首次启动前写好中文语言与无障碍设置，跳过欢迎引导界面。
@@ -1503,13 +1504,18 @@ fn start_game(
 
     let pid = child.id();
     logs::info(format!("游戏进程已启动，PID {pid}"));
-    set_thread_status(format!("运行中：{}（PID {pid}）", version.id));
+    set_thread_status(format!("{}：{}（PID {pid}）", lang::t("common.running"), version.id));
     // 在后台等待进程退出，让线程状态能及时恢复为空闲。
     if let Some(status) = thread_status_arc() {
         std::thread::spawn(move || {
             if let Ok(code) = child.wait() {
                 logs::info(format!("游戏进程退出：{code}"));
-                *status.lock().unwrap() = format!("空闲（{} 已退出）", code);
+                *status.lock().unwrap() = format!(
+                    "{}（{} {}）",
+                    lang::t("common.idle"),
+                    code,
+                    lang::t("common.exited")
+                );
             }
         });
     }
@@ -1523,18 +1529,19 @@ fn choose_java(ui: &mut Ui, cfg: &mut Config, required: u32) -> Result<Option<ja
         .iter()
         .map(|info| {
             let tag = if info.major >= required {
-                "可用"
+                lang::t("common.available")
             } else {
-                "版本过低"
+                lang::t("common.too_old")
             };
             format!("[{tag}] {}", info.label())
         })
         .collect();
-    items.push("手动输入 Java 路径".to_string());
+    items.push(lang::t("settings.java_manual"));
 
+    let subtitle = lang::t("java.select_hint").replacen("{}", &required.to_string(), 1);
     let Some(index) = ui.pick(
-        "选择 Java 运行环境",
-        &format!("该版本需要 Java {required}+"),
+        &lang::t("settings.java_select"),
+        &subtitle,
         &items,
         0,
     )?
@@ -1546,7 +1553,14 @@ fn choose_java(ui: &mut Ui, cfg: &mut Config, required: u32) -> Result<Option<ja
         return Ok(Some(detected[index].clone()));
     }
 
-    let Some(value) = ui.input("Java 路径", "Java 可执行文件的完整路径", "", false, None)? else {
+    let Some(value) = ui.input(
+        &lang::t("settings.java_path"),
+        &lang::t("settings.java_path_hint"),
+        "",
+        false,
+        None,
+    )?
+    else {
         return Ok(None);
     };
     let path = PathBuf::from(value.trim_matches('"'));
@@ -1558,8 +1572,8 @@ fn choose_java(ui: &mut Ui, cfg: &mut Config, required: u32) -> Result<Option<ja
         }
         None => {
             ui.alert(
-                "无法识别 Java",
-                &format!("无法从该路径读取 Java 版本：\n{}", path.display()),
+                &lang::t("java.unrecognized"),
+                &format!("{}\n{}", lang::t("java.read_failed"), path.display()),
             )?;
             Ok(None)
         }
@@ -1576,7 +1590,7 @@ fn collect_versions(root: &Path, manifest: &VersionManifest) -> Vec<VersionRow> 
             let local = locals.iter().find(|local| local.id == entry.id);
             VersionRow {
                 id: entry.id.clone(),
-                kind: entry.kind_label().to_string(),
+                kind: lang::t(entry.kind_label()),
                 date: entry.date(),
                 installed: local.is_some_and(|local| local.installed),
                 local_only: false,
@@ -1590,13 +1604,13 @@ fn collect_versions(root: &Path, manifest: &VersionManifest) -> Vec<VersionRow> 
         if rows.iter().any(|row| row.id == local.id) {
             continue;
         }
-        let kind = local.kind_label().to_string();
+        let kind = lang::t(local.kind_label());
         rows.push(VersionRow {
             installed: local.installed,
             folder: Some(local.folder),
             id: local.id,
             kind,
-            date: "本地文件".to_string(),
+            date: lang::t("version.type_local"),
             local_only: true,
             unlisted: false,
         });
@@ -1607,7 +1621,7 @@ fn collect_versions(root: &Path, manifest: &VersionManifest) -> Vec<VersionRow> 
 
 /// 二选一确认框，返回是否选择了“确认”。
 fn confirm_dialog(ui: &mut Ui, title: &str, message: &str) -> Result<bool> {
-    let items = vec!["取消".to_string(), "移入回收站".to_string()];
+    let items = vec![lang::t("dialog.cancel"), lang::t("dialog.trash")];
     Ok(ui.pick(title, message, &items, 0)? == Some(1))
 }
 
@@ -1663,13 +1677,13 @@ fn choose_version(
                 };
                 let mut suffix = String::new();
                 if row.unlisted {
-                    suffix.push_str("  UVMC 特供");
+                    suffix.push_str(&format!("  {}", lang::t("version.uvmc")));
                 }
                 if row.local_only {
-                    suffix.push_str("  ◆ 本地");
+                    suffix.push_str(&format!("  ◆ {}", lang::t("common.local")));
                 }
                 if row.id == current {
-                    suffix.push_str("  ★ 当前");
+                    suffix.push_str(&format!("  ★ {}", lang::t("common.current")));
                 }
                 format!(
                     "{marker} {}  {}  {}{suffix}",
@@ -1682,28 +1696,40 @@ fn choose_version(
 
         let installed_count = rows.iter().filter(|row| row.installed).count();
         ui.header(
-            "版本选择",
-            "F1 最新正式版    F2 最新快照    F5 刷新列表    Tab 切换范围    Enter/点击 选择并启动    Del 删除版本    Esc 返回",
+            &lang::t("common.version_select"),
+            &lang::t("hint.versions"),
         )?;
         ui.card(
-            "快捷启动",
+            &lang::t("menu.quick_launch"),
             &[
                 (
-                    "[F1] 最新正式版",
-                    format!("{}  ·  一键下载安装并启动", manifest.latest.release),
+                    "menu.latest_release",
+                    format!(
+                        "{}  ·  {}",
+                        manifest.latest.release,
+                        lang::t("version.one_click")
+                    ),
                 ),
                 (
-                    "[F2] 最新快照",
-                    format!("{}  ·  一键下载安装并启动", manifest.latest.snapshot),
+                    "menu.latest_snapshot",
+                    format!(
+                        "{}  ·  {}",
+                        manifest.latest.snapshot,
+                        lang::t("version.one_click")
+                    ),
                 ),
             ],
         )?;
         ui.blank()?;
         let filter_row = ui.row();
         ui.line(&format!(
-            "  筛选：{filter}{}        范围：{}（Tab 切换）",
+            "  {}{}{}        {}{}{}",
+            lang::t("version.filter"),
+            filter,
             if blink { "▏" } else { " " },
-            scope.label()
+            lang::t("version.scope"),
+            scope.label(),
+            lang::t("version.scope_tab")
         ))?;
         ui.blank()?;
 
@@ -1715,29 +1741,33 @@ fn choose_version(
             start = selected;
         }
         ui.list(&items, selected, start, max_rows)?;
-        ui.dim_line(&format!(
-            "  共 {} 个版本 · 已安装 {} 个 · 当前显示 {} 个{}",
-            rows.len(),
-            installed_count,
-            visible.len(),
-            if refreshed { " · 已刷新" } else { "" }
-        ))?;
+        let count_text = lang::t("version.count")
+            .replacen("{}", &rows.len().to_string(), 1)
+            .replacen("{}", &installed_count.to_string(), 1)
+            .replacen("{}", &visible.len().to_string(), 1);
+        let refreshed_text = if refreshed {
+            format!(" · {}", lang::t("common.refreshed"))
+        } else {
+            String::new()
+        };
+        ui.dim_line(&format!("  {count_text}{refreshed_text}"))?;
         if let Some(&index) = visible.get(selected) {
             let row = &rows[index];
             let status = if row.local_only {
-                "本地版本，直接使用现有文件"
+                lang::t("version.local_only")
             } else if row.installed {
-                "已安装，直接启动"
+                lang::t("version.installed_launch")
             } else {
-                "未安装，将自动下载后启动"
+                lang::t("version.not_installed_download")
             };
             ui.blank()?;
-            ui.line(&format!("  已选 {} · {} · {status}", row.id, row.kind))?;
+            let selected_text = lang::t("version.selected")
+                .replacen("{}", &row.id, 1)
+                .replacen("{}", &row.kind, 1)
+                .replacen("{}", &status, 1);
+            ui.line(&format!("  {selected_text}"))?;
         }
-        ui.footer(
-            "↑↓/滚轮 选择    Enter/点击 选择并启动    F1/F2 快捷启动    F5 刷新    Tab 切换    Del 删除    Esc 返回",
-            true,
-        )?;
+        ui.footer(&lang::t("hint.versions_list"), true)?;
         ui.flush()?;
 
         // 等待输入期间让筛选框的光标闪烁，只重绘筛选行。
@@ -1753,9 +1783,13 @@ fn choose_version(
             ui.rewrite_line(
                 filter_row,
                 &format!(
-                    "  筛选：{filter}{}        范围：{}（Tab 切换）",
+                    "  {}{}{}        {}{}{}",
+                    lang::t("version.filter"),
+                    filter,
                     if blink { "▏" } else { " " },
-                    scope.label()
+                    lang::t("version.scope"),
+                    scope.label(),
+                    lang::t("version.scope_tab")
                 ),
             )?;
             ui.flush()?;
@@ -1803,7 +1837,7 @@ fn choose_version(
                         }
                         Err(err) => {
                             logs::error(format!("刷新版本列表失败：{err:#}"));
-                            ui.alert("刷新版本列表失败", &format!("{err:#}"))?;
+                            ui.alert(&lang::t("update.refresh_failed"), &format!("{err:#}"))?;
                         }
                     }
                     continue;
@@ -1818,27 +1852,36 @@ fn choose_version(
                         (row.folder.clone(), row.id.clone(), row.installed)
                     };
                     let Some(folder) = folder else {
-                        ui.alert("无法删除", "该版本没有对应的本地文件夹。")?;
+                        ui.alert(&lang::t("error.cannot_delete"), &lang::t("error.no_version_folder"))?;
                         continue;
                     };
                     if !installed {
-                        ui.alert("无法删除", "该版本尚未安装，没有可删除的文件。")?;
+                        ui.alert(
+                            &lang::t("error.cannot_delete"),
+                            &lang::t("error.not_installed_no_files"),
+                        )?;
                         continue;
                     }
                     let path = root.join("versions").join(&folder);
                     if !path.is_dir() {
                         ui.alert(
-                            "无法删除",
-                            &format!("没有找到版本目录：{}", path.display()),
+                            &lang::t("error.cannot_delete"),
+                            &format!(
+                                "{}{}",
+                                lang::t("error.version_folder_missing"),
+                                path.display()
+                            ),
                         )?;
                         continue;
                     }
-                    if !confirm_dialog(ui, "删除版本", &format!("将 {folder} 移入回收站？"))? {
+                    let trash_message = lang::t("version.confirm_trash")
+                        .replacen("{}", &folder, 1);
+                    if !confirm_dialog(ui, &lang::t("dialog.delete_version"), &trash_message)? {
                         continue;
                     }
                     if let Err(err) = trash::move_to_trash(&path) {
                         logs::error(format!("删除版本 {folder} 失败：{err:#}"));
-                        ui.alert("删除失败", &format!("{err:#}"))?;
+                        ui.alert(&lang::t("error.delete_failed"), &format!("{err:#}"))?;
                         continue;
                     }
                     logs::info(format!("版本 {folder} 已移入回收站"));
@@ -1891,30 +1934,30 @@ fn account_menu(ui: &mut Ui, client: &HttpClient, cfg: &mut Config) -> Result<()
     let mut selected = 0usize;
     loop {
         let rows = vec![
-            ("登录方式", cfg.login_mode.label().to_string()),
+            ("account.login_method", cfg.login_mode.label()),
             (
-                "当前账户",
+                "account.current",
                 match cfg.login_mode {
                     LoginMode::Offline => cfg.username.clone(),
                     LoginMode::Microsoft => cfg
                         .ms_name
                         .clone()
-                        .unwrap_or_else(|| "未登录".to_string()),
+                        .unwrap_or_else(|| lang::t("common.not_signed_in")),
                 },
             ),
         ];
         let items = vec![
-            "离线登录（自定义用户名）".to_string(),
-            "微软登录（浏览器设备码）".to_string(),
-            "退出微软账户".to_string(),
+            lang::t("account.offline_login"),
+            lang::t("account.ms_login"),
+            lang::t("account.sign_out"),
         ];
 
         let Some(index) = ({
             let env = CmdEnv { cfg: &*cfg };
             menu_loop(
                 ui,
-                "账户管理",
-                "↑↓/滚轮 选择    Enter/点击 确认    Esc 返回",
+                "menu.account",
+                "hint.menu",
                 true,
                 &rows,
                 &items,
@@ -1930,8 +1973,8 @@ fn account_menu(ui: &mut Ui, client: &HttpClient, cfg: &mut Config) -> Result<()
         match index {
             0 => {
                 let Some(name) = ui.input(
-                    "离线登录",
-                    "用户名（1 - 16 个字符）",
+                    &lang::t("account.offline"),
+                    &lang::t("account.username_hint"),
                     &cfg.username,
                     false,
                     Some(&validate_username),
@@ -1948,7 +1991,10 @@ fn account_menu(ui: &mut Ui, client: &HttpClient, cfg: &mut Config) -> Result<()
             }
             2 => {
                 if cfg.ms_name.is_none() && cfg.ms_refresh_token.is_none() {
-                    ui.alert("没有微软账户", "当前还没有登录微软账户。")?;
+                    ui.alert(
+                        &lang::t("account.no_ms"),
+                        &lang::t("error.no_ms_account"),
+                    )?;
                 } else {
                     cfg.ms_name = None;
                     cfg.ms_uuid = None;
@@ -1970,63 +2016,63 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
     let mut selected = 0usize;
     loop {
         let items = vec![
-            format!("{}  {}", pad_label("内存分配", 13), memory_label(cfg)),
-            format!("{}  {}", pad_label("下载源", 13), cfg.mirror.label()),
-            format!("{}  {}", pad_label("Java 运行环境", 13), java_label(cfg)),
+            format!("{}  {}", pad_label(&lang::t("home.memory_alloc"), 13), memory_label(cfg)),
+            format!("{}  {}", pad_label(&lang::t("home.download_source"), 13), cfg.mirror.label()),
+            format!("{}  {}", pad_label(&lang::t("home.java"), 13), java_label(cfg)),
             format!(
                 "{}  {}",
-                pad_label("游戏目录", 13),
+                pad_label(&lang::t("home.game_dir"), 13),
                 cfg.game_dir().display()
             ),
             format!(
                 "{}  {}",
-                pad_label("版本隔离", 13),
+                pad_label(&lang::t("home.isolation"), 13),
                 cfg.isolation_label()
             ),
             format!(
                 "{}  {}",
-                pad_label("日志等级", 13),
+                pad_label(&lang::t("home.log_level"), 13),
                 cfg.log_level.label()
             ),
             format!(
                 "{}  {} × {}",
-                pad_label("窗口分辨率", 13),
+                pad_label(&lang::t("home.resolution"), 13),
                 cfg.width,
                 cfg.height
             ),
             format!(
                 "{}  {}",
-                pad_label("全屏模式", 13),
-                if cfg.fullscreen { "开启" } else { "关闭" }
+                pad_label(&lang::t("home.fullscreen"), 13),
+                if cfg.fullscreen { lang::t("common.on") } else { lang::t("common.off") }
             ),
             format!(
                 "{}  {}",
-                pad_label("额外 JVM 参数", 13),
+                pad_label(&lang::t("home.jvm_args"), 13),
                 if cfg.extra_jvm_args.trim().is_empty() {
-                    "无"
+                    lang::t("common.none")
                 } else {
-                    cfg.extra_jvm_args.trim()
+                    cfg.extra_jvm_args.trim().to_string()
                 }
             ),
             format!(
                 "{}  {}",
-                pad_label("启动器更新", 13),
+                pad_label(&lang::t("home.update"), 13),
                 cfg.update_mode.label()
             ),
             format!(
                 "{}  {}",
-                pad_label("GitHub 加速", 13),
-                if cfg.github_accel { "开启" } else { "关闭" }
+                pad_label(&lang::t("home.github_accel"), 13),
+                if cfg.github_accel { lang::t("common.on") } else { lang::t("common.off") }
             ),
-            format!("{}  {}", pad_label("语言", 13), cfg.language.label()),
+            format!("{}  {}", pad_label(&lang::t("home.language"), 13), cfg.language.label()),
         ];
 
         let Some(index) = ({
             let env = CmdEnv { cfg: &*cfg };
             menu_loop(
                 ui,
-                "启动器设置",
-                "↑↓/滚轮 选择    Enter/点击 修改    Esc 返回",
+                "menu.settings",
+                "hint.settings",
                 true,
                 &[],
                 &items,
@@ -2042,11 +2088,16 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
         match index {
             0 => {
                 let choices = vec![
-                    "自动分配（推荐）".to_string(),
-                    "手动分配".to_string(),
+                    lang::t("settings.memory_auto"),
+                    lang::t("settings.memory_manual"),
                 ];
                 let default = if cfg.memory_mb.is_some() { 1 } else { 0 };
-                let Some(choice) = ui.pick("内存分配", "选择内存分配方式", &choices, default)?
+                let Some(choice) = ui.pick(
+                    &lang::t("home.memory_alloc"),
+                    &lang::t("settings.memory_choose"),
+                    &choices,
+                    default,
+                )?
                 else {
                     continue;
                 };
@@ -2054,8 +2105,8 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
                     cfg.memory_mb = None;
                 } else {
                     let Some(value) = ui.input(
-                        "手动内存",
-                        "单位 MB（512 - 65536）",
+                        &lang::t("settings.memory_title"),
+                        &lang::t("settings.memory_hint"),
                         &cfg.effective_memory_mb().to_string(),
                         false,
                         Some(&validate_memory),
@@ -2069,13 +2120,17 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
             }
             1 => {
                 let kinds = [MirrorKind::Bmclapi, MirrorKind::Official];
-                let choices: Vec<String> =
-                    kinds.iter().map(|kind| kind.label().to_string()).collect();
+                let choices: Vec<String> = kinds.iter().map(|kind| kind.label()).collect();
                 let default = kinds
                     .iter()
                     .position(|kind| *kind == cfg.mirror)
                     .unwrap_or(0);
-                let Some(choice) = ui.pick("下载源", "选择 Minecraft 文件下载源", &choices, default)?
+                let Some(choice) = ui.pick(
+                    &lang::t("home.download_source"),
+                    &lang::t("settings.download_choose"),
+                    &choices,
+                    default,
+                )?
                 else {
                     continue;
                 };
@@ -2086,8 +2141,8 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
             3 => {
                 let current = cfg.game_dir().display().to_string();
                 let Some(value) = ui.input(
-                    "游戏目录",
-                    "留空恢复默认（当前目录下的 .minecraft）",
+                    &lang::t("home.game_dir"),
+                    &lang::t("settings.game_dir_hint"),
                     &current,
                     true,
                     None,
@@ -2106,11 +2161,11 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
                 cfg.save()?;
             }
             4 => {
-                let choices = vec!["关闭".to_string(), "开启".to_string()];
+                let choices = vec![lang::t("common.off"), lang::t("common.on")];
                 let default = if cfg.isolate_versions { 1 } else { 0 };
                 let Some(choice) = ui.pick(
-                    "版本隔离",
-                    "开启后每个版本使用独立的 versions/<版本> 目录（存档、模组、设置各自分开）",
+                    &lang::t("home.isolation"),
+                    &lang::t("settings.isolation_hint"),
                     &choices,
                     default,
                 )?
@@ -2122,15 +2177,14 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
             }
             5 => {
                 let kinds = [LogLevel::Info, LogLevel::All];
-                let choices: Vec<String> =
-                    kinds.iter().map(|kind| kind.label().to_string()).collect();
+                let choices: Vec<String> = kinds.iter().map(|kind| kind.label()).collect();
                 let default = kinds
                     .iter()
                     .position(|kind| *kind == cfg.log_level)
                     .unwrap_or(0);
                 let Some(choice) = ui.pick(
-                    "日志等级",
-                    "“信息及以上”记录关键流程；“全部”额外记录调试细节",
+                    &lang::t("home.log_level"),
+                    &lang::t("settings.log_level_hint"),
                     &choices,
                     default,
                 )?
@@ -2144,8 +2198,8 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
             }
             6 => {
                 let Some(value) = ui.input(
-                    "窗口分辨率",
-                    "格式：854x480",
+                    &lang::t("home.resolution"),
+                    &lang::t("settings.resolution_hint"),
                     &format!("{}x{}", cfg.width, cfg.height),
                     false,
                     Some(&validate_resolution),
@@ -2160,9 +2214,14 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
                 }
             }
             7 => {
-                let choices = vec!["关闭".to_string(), "开启".to_string()];
+                let choices = vec![lang::t("common.off"), lang::t("common.on")];
                 let default = if cfg.fullscreen { 1 } else { 0 };
-                let Some(choice) = ui.pick("全屏模式", "启动游戏时是否全屏", &choices, default)?
+                let Some(choice) = ui.pick(
+                    &lang::t("home.fullscreen"),
+                    &lang::t("settings.fullscreen_hint"),
+                    &choices,
+                    default,
+                )?
                 else {
                     continue;
                 };
@@ -2171,8 +2230,8 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
             }
             8 => {
                 let Some(value) = ui.input(
-                    "额外 JVM 参数",
-                    "例如 -XX:+UseG1GC，留空表示不使用",
+                    &lang::t("home.jvm_args"),
+                    &lang::t("settings.jvm_args_hint"),
                     &cfg.extra_jvm_args,
                     true,
                     None,
@@ -2185,15 +2244,14 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
             }
             9 => {
                 let kinds = [UpdateMode::Auto, UpdateMode::Ask, UpdateMode::Off];
-                let choices: Vec<String> =
-                    kinds.iter().map(|kind| kind.label().to_string()).collect();
+                let choices: Vec<String> = kinds.iter().map(|kind| kind.label()).collect();
                 let default = kinds
                     .iter()
                     .position(|kind| *kind == cfg.update_mode)
                     .unwrap_or(0);
                 let Some(choice) = ui.pick(
-                    "启动器更新",
-                    "发现新版本时如何处理",
+                    &lang::t("home.update"),
+                    &lang::t("settings.update_hint"),
                     &choices,
                     default,
                 )?
@@ -2205,13 +2263,13 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
             }
             10 => {
                 let choices = vec![
-                    "关闭".to_string(),
-                    "开启（需以管理员权限运行启动器）".to_string(),
+                    lang::t("common.off"),
+                    lang::t("settings.github_on"),
                 ];
                 let default = if cfg.github_accel { 1 } else { 0 };
                 let Some(choice) = ui.pick(
-                    "GitHub 加速",
-                    "开启后改写 hosts 加速访问",
+                    &lang::t("home.github_accel"),
+                    &lang::t("settings.github_hint"),
                     &choices,
                     default,
                 )?
@@ -2220,8 +2278,8 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
                 };
                 if choice == 1 && !hosts::is_admin() {
                     ui.alert(
-                        "无法开启加速",
-                        "当前不是管理员权限，请右键启动器选择“以管理员身份运行”后再开启。",
+                        &lang::t("error.cannot_enable_accel"),
+                        &lang::t("error.admin_required"),
                     )?;
                     continue;
                 }
@@ -2246,8 +2304,8 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
                     .position(|lang| *lang == cfg.language)
                     .unwrap_or(0);
                 let Some(choice) = ui.pick(
-                    "语言",
-                    "选择启动器界面语言，切换后立即生效",
+                    &lang::t("home.language"),
+                    &lang::t("settings.language_hint"),
                     &choices,
                     default,
                 )?
@@ -2269,8 +2327,8 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
 fn choose_language(ui: &mut Ui, client: &HttpClient, cfg: &mut Config) -> Result<()> {
     let choices: Vec<String> = Lang::ALL.iter().map(|lang| lang.label().to_string()).collect();
     if let Some(index) = ui.pick(
-        "选择语言 / Choose language",
-        "首次启动，请选择启动器界面语言；之后可在设置中修改。",
+        &lang::t("menu.choose_language"),
+        &lang::t("settings.first_language_hint"),
         &choices,
         0,
     )? {
@@ -2284,9 +2342,9 @@ fn choose_language(ui: &mut Ui, client: &HttpClient, cfg: &mut Config) -> Result
 
 fn java_settings(ui: &mut Ui, cfg: &mut Config) -> Result<()> {
     let detected = java::detect_all();
-    let mut items: Vec<String> = vec!["自动选择（推荐）".to_string()];
+    let mut items: Vec<String> = vec![lang::t("common.auto_select")];
     items.extend(detected.iter().map(java::JavaInfo::label));
-    items.push("手动输入 Java 路径".to_string());
+    items.push(lang::t("settings.java_manual"));
 
     let default = match &cfg.java_path {
         Some(path) => detected
@@ -2298,8 +2356,8 @@ fn java_settings(ui: &mut Ui, cfg: &mut Config) -> Result<()> {
     };
 
     let Some(index) = ui.pick(
-        "Java 运行环境",
-        "自动检测 JAVA_HOME、PATH 与常见安装目录",
+        &lang::t("settings.java_select"),
+        &lang::t("settings.java_auto_hint"),
         &items,
         default,
     )?
@@ -2314,7 +2372,14 @@ fn java_settings(ui: &mut Ui, cfg: &mut Config) -> Result<()> {
         cfg.java_path = Some(detected[index - 1].path.display().to_string());
         cfg.save()?;
     } else {
-        let Some(value) = ui.input("Java 路径", "Java 可执行文件的完整路径", "", false, None)? else {
+        let Some(value) = ui.input(
+            &lang::t("settings.java_path"),
+            &lang::t("settings.java_path_hint"),
+            "",
+            false,
+            None,
+        )?
+        else {
             return Ok(());
         };
         let path = PathBuf::from(value.trim_matches('"'));
@@ -2323,8 +2388,8 @@ fn java_settings(ui: &mut Ui, cfg: &mut Config) -> Result<()> {
             cfg.save()?;
         } else {
             ui.alert(
-                "无法识别 Java",
-                &format!("无法从该路径读取 Java 版本：\n{}", path.display()),
+                &lang::t("java.unrecognized"),
+                &format!("{}\n{}", lang::t("java.read_failed"), path.display()),
             )?;
         }
     }
@@ -2337,8 +2402,8 @@ fn ensure_session(ui: &mut Ui, client: &HttpClient, cfg: &mut Config) -> Result<
             let name = cfg.username.trim().to_string();
             if name.is_empty() {
                 ui.alert(
-                    "还没有离线用户名",
-                    "请先在“账户管理”中设置用户名，或登录微软账户。",
+                    &lang::t("error.no_offline_name"),
+                    &lang::t("account.set_username_msg"),
                 )?;
                 return Ok(None);
             }
@@ -2363,7 +2428,7 @@ fn ensure_session(ui: &mut Ui, client: &HttpClient, cfg: &mut Config) -> Result<
             }
 
             if let Some(refresh_token) = cfg.ms_refresh_token.clone() {
-                ui.begin_work("刷新微软登录", "正在刷新登录令牌…")?;
+                ui.begin_work(lang::t("account.refresh_ms"), lang::t("login.refreshing_token"))?;
                 ui.flush()?;
                 let refreshed = match auth::refresh(client, &cfg.ms_client_id(), &refresh_token) {
                     Ok(tokens) => auth::login_with_ms(client, &tokens.access_token)
@@ -2380,8 +2445,11 @@ fn ensure_session(ui: &mut Ui, client: &HttpClient, cfg: &mut Config) -> Result<
                     Err(err) => {
                         logs::error(format!("刷新微软令牌失败：{err:#}"));
                         ui.alert(
-                            "微软登录需要重新验证",
-                            &format!("{err:#}\n\n接下来会重新走一次设备码登录。"),
+                            &lang::t("error.ms_reverify"),
+                            &format!(
+                                "{err:#}\n\n{}",
+                                lang::t("error.reauth_followup")
+                            ),
                         )?;
                     }
                 }
@@ -2402,12 +2470,12 @@ fn microsoft_login(ui: &mut Ui, client: &HttpClient, cfg: &mut Config) -> Result
     let mut attempts = 0u32;
     'login: loop {
         attempts += 1;
-        ui.begin_work("微软登录", "正在申请设备代码…")?;
+        ui.begin_work(lang::t("login.title"), lang::t("login.requesting_code"))?;
         ui.flush()?;
         let code = match auth::request_device_code(client, &client_id) {
             Ok(code) => code,
             Err(err) => {
-                ui.alert("无法开始微软登录", &format!("{err:#}"))?;
+                ui.alert(&lang::t("error.cannot_start_ms"), &format!("{err:#}"))?;
                 return Ok(None);
             }
         };
@@ -2429,36 +2497,42 @@ fn microsoft_login(ui: &mut Ui, client: &HttpClient, cfg: &mut Config) -> Result
                 auth::PollResult::Pending => {}
                 auth::PollResult::SlowDown => interval += 5,
                 auth::PollResult::Expired => {
-                    ui.alert("设备代码已过期", "授权等待超时，请重新登录。")?;
+                    ui.alert(
+                        &lang::t("error.device_code_expired"),
+                        &lang::t("error.auth_timeout"),
+                    )?;
                     return Ok(None);
                 }
                 auth::PollResult::Declined => {
-                    ui.alert("已取消授权", "你取消了微软账户授权。")?;
+                    ui.alert(
+                        &lang::t("error.auth_cancelled"),
+                        &lang::t("error.user_cancelled_auth"),
+                    )?;
                     return Ok(None);
                 }
                 auth::PollResult::Used => {
                     logs::error("设备代码已被使用，重新申请新的设备代码");
                     if attempts >= 3 {
                         ui.alert(
-                            "微软登录失败",
-                            "设备代码已被使用且无法自动恢复，请稍后重新登录。",
+                            &lang::t("error.ms_login_failed"),
+                            &lang::t("error.device_code_used"),
                         )?;
                         return Ok(None);
                     }
                     ui.alert(
-                        "设备代码已失效",
-                        "该设备代码已经被使用过了，需要重新授权。\n\n按任意键后会申请新的设备代码，请重新在浏览器中完成授权。",
+                        &lang::t("error.device_code_invalid"),
+                        &lang::t("error.device_code_reuse"),
                     )?;
                     continue 'login;
                 }
                 auth::PollResult::Error(err) => {
                     logs::error(format!("微软设备码轮询失败：{err}"));
-                    ui.alert("微软登录失败", &err)?;
+                    ui.alert(&lang::t("error.ms_login_failed"), &err)?;
                     return Ok(None);
                 }
                 auth::PollResult::Token(tokens) => {
-                    ui.begin_work("微软登录", "正在验证 Xbox 与 Minecraft 账户…")?;
-                    ui.work_line("微软授权成功，正在获取游戏档案…")?;
+                    ui.begin_work(lang::t("login.title"), lang::t("login.verifying"))?;
+                    ui.work_line(&lang::t("login.success_profile"))?;
                     ui.flush()?;
                     match auth::login_with_ms(client, &tokens.access_token) {
                         Ok(session) => {
@@ -2468,7 +2542,10 @@ fn microsoft_login(ui: &mut Ui, client: &HttpClient, cfg: &mut Config) -> Result
                         }
                         Err(err) => {
                             logs::error(format!("微软账户验证失败：{err:#}"));
-                            ui.alert("微软账户无法启动 Minecraft", &format!("{err:#}"))?;
+                            ui.alert(
+                                &lang::t("error.ms_launch"),
+                                &format!("{err:#}"),
+                            )?;
                             return Ok(None);
                         }
                     }
@@ -2484,24 +2561,25 @@ fn draw_device_code(
     remaining: u64,
     copied: bool,
 ) -> Result<()> {
-    ui.header("微软登录", "在浏览器中完成授权，然后回到这里")?;
+    ui.header(&lang::t("login.title"), &lang::t("login.browser_hint"))?;
     ui.blank()?;
-    ui.line("  1. 浏览器已自动打开授权页面；如果没有打开，请手动访问：")?;
+    ui.line(&lang::t("login.step1"))?;
     ui.line(&format!("     {}", code.verification_uri))?;
     ui.blank()?;
-    ui.line("  2. 在页面中输入下面的代码：")?;
+    ui.line(&lang::t("login.step2"))?;
     ui.blank()?;
     ui.centered(&code.user_code, Color::Cyan, true)?;
     if copied {
-        ui.dim_line("  代码已自动复制到剪贴板，可直接粘贴")?;
+        ui.dim_line(&lang::t("login.copied"))?;
     } else {
-        ui.dim_line("  未能写入剪贴板，请手动输入上面的代码")?;
+        ui.dim_line(&lang::t("login.copy_failed"))?;
     }
     ui.blank()?;
-    ui.dim_line(&format!("  等待授权完成… 剩余 {remaining} 秒"))?;
+    let waiting = lang::t("login.waiting").replacen("{}", &remaining.to_string(), 1);
+    ui.dim_line(&format!("  {waiting}"))?;
     ui.blank()?;
-    ui.dim_line("  首次登录的账户可能需要先在 Xbox 官网创建档案，否则会提示没有游戏档案")?;
-    ui.footer("Esc 取消登录", false)?;
+    ui.dim_line(&lang::t("login.new_account_hint"))?;
+    ui.footer(&lang::t("hint.login"), false)?;
     ui.flush()
 }
 
@@ -2549,27 +2627,26 @@ fn validate_resolution(text: &str) -> std::result::Result<(), String> {
         {
             Ok(())
         }
-        _ => Err("请输入类似 854x480 的格式（宽 320-7680，高 240-4320）".to_string()),
+        _ => Err(lang::t("dialog.validate_resolution")),
     }
 }
 
 fn validate_memory(text: &str) -> std::result::Result<(), String> {
     match text.parse::<u64>() {
         Ok(value) if (512..=65536).contains(&value) => Ok(()),
-        _ => Err("请输入 512 到 65536 之间的数值".to_string()),
+        _ => Err(lang::t("dialog.validate_memory")),
     }
 }
 
 fn validate_username(text: &str) -> std::result::Result<(), String> {
     match text.chars().count() {
-        0 => Err("用户名不能为空".to_string()),
-        count if count > 16 => Err("用户名最多 16 个字符".to_string()),
+        0 => Err(lang::t("dialog.validate_username_empty")),
+        count if count > 16 => Err(lang::t("dialog.validate_username_long")),
         _ => Ok(()),
     }
 }
 
 fn pad_label(label: &str, width: usize) -> String {
-    let label = lang::tr(label);
-    let label_width = UnicodeWidthStr::width(label.as_str());
+    let label_width = UnicodeWidthStr::width(label);
     format!("{label}{}", " ".repeat(width.saturating_sub(label_width)))
 }

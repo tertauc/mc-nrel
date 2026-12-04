@@ -17,7 +17,7 @@ pub struct JavaInfo {
 impl JavaInfo {
     pub fn label(&self) -> String {
         format!(
-            "Java {}（{} 位）· {}",
+            "Java {} ({} bit) · {}",
             self.major,
             self.bits,
             self.path.display()

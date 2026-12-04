@@ -162,11 +162,13 @@ impl Ui {
     }
 
     pub fn line(&mut self, text: &str) -> Result<()> {
-        self.print_line(text, None, false, false)
+        let text = crate::lang::tr_segments(text);
+        self.print_line(&text, None, false, false)
     }
 
     pub fn dim_line(&mut self, text: &str) -> Result<()> {
-        self.print_line(text, Some(Color::DarkGrey), false, false)
+        let text = crate::lang::tr_segments(text);
+        self.print_line(&text, Some(Color::DarkGrey), false, false)
     }
 
     pub fn blank(&mut self) -> Result<()> {
@@ -385,7 +387,7 @@ impl Ui {
             row_index += 1;
         }
         if row_index == 0 {
-            self.dim_line("  （没有匹配项）")?;
+            self.dim_line(&crate::lang::t("dialog.no_matches"))?;
         }
         Ok(())
     }
@@ -397,9 +399,9 @@ impl Ui {
         }
         let y = self.height - 1;
         let hint = crate::lang::tr(hint);
-        let button = " ‹ 返回 › ";
+        let button = crate::lang::t("dialog.back");
         let button_width = if back {
-            UnicodeWidthStr::width(button)
+            UnicodeWidthStr::width(button.as_str())
         } else {
             0
         };
@@ -571,13 +573,14 @@ impl Ui {
             return Ok(());
         }
         let y = self.height - 1;
+        let text = crate::lang::tr(text);
         queue!(
             self.out,
             MoveTo(0, y),
             Clear(ClearType::CurrentLine),
             SetForegroundColor(Color::Cyan),
             SetAttribute(Attribute::Bold),
-            Print(truncate(text, self.width as usize)),
+            Print(truncate(&text, self.width as usize)),
             ResetColor,
             SetAttribute(Attribute::Reset)
         )?;
@@ -591,12 +594,13 @@ impl Ui {
             return Ok(());
         }
         let y = self.height - 2;
+        let text = crate::lang::tr(text);
         queue!(
             self.out,
             MoveTo(0, y),
             Clear(ClearType::CurrentLine),
             SetForegroundColor(if error { Color::Red } else { Color::DarkGrey }),
-            Print(truncate(text, self.width as usize)),
+            Print(truncate(&text, self.width as usize)),
             ResetColor
         )?;
         Ok(())
@@ -630,6 +634,7 @@ impl Ui {
     }
 
     pub fn work_line(&mut self, text: &str) -> Result<()> {
+        let text = crate::lang::tr_segments(text);
         self.print_line(&format!("  {text}"), None, false, false)
     }
 
@@ -667,7 +672,7 @@ impl Ui {
             }
         }
         self.blank()?;
-        self.footer("按任意键返回", false)?;
+        self.footer(&crate::lang::t("dialog.any_key"), false)?;
         self.flush()?;
         self.wait_key()
     }
@@ -704,7 +709,7 @@ impl Ui {
                     }
                     None => self.blank()?,
                 }
-                self.footer("Enter 确认    Esc 取消", false)?;
+                self.footer(&crate::lang::t("dialog.confirm"), false)?;
                 full = false;
             }
 
@@ -746,7 +751,7 @@ impl Ui {
                     let text: String = chars.iter().collect();
                     let trimmed = text.trim();
                     let message = if !allow_empty && trimmed.is_empty() {
-                        Some("不能为空".to_string())
+                        Some(crate::lang::t("dialog.empty"))
                     } else {
                         validator.and_then(|validate| validate(trimmed).err())
                     };
@@ -816,7 +821,7 @@ impl Ui {
                 start = selected;
             }
             self.list(items, selected, start, max_rows)?;
-            self.footer("↑↓/滚轮 选择    Enter/点击 确认    Esc 返回", true)?;
+            self.footer(&crate::lang::t("hint.menu"), true)?;
             self.flush()?;
 
             match self.wait()? {

@@ -19,10 +19,10 @@ pub enum LoginMode {
 }
 
 impl LoginMode {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Offline => "离线",
-            Self::Microsoft => "微软",
+            Self::Offline => crate::lang::t("common.offline"),
+            Self::Microsoft => crate::lang::t("common.microsoft"),
         }
     }
 }
@@ -39,10 +39,10 @@ pub enum LogLevel {
 }
 
 impl LogLevel {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Info => "信息及以上",
-            Self::All => "全部（含调试）",
+            Self::Info => crate::lang::t("settings.log_info"),
+            Self::All => crate::lang::t("settings.log_all"),
         }
     }
 }
@@ -61,11 +61,11 @@ pub enum UpdateMode {
 }
 
 impl UpdateMode {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Auto => "自动更新",
-            Self::Ask => "提示更新",
-            Self::Off => "关闭更新",
+            Self::Auto => crate::lang::t("settings.update_auto"),
+            Self::Ask => crate::lang::t("settings.update_ask"),
+            Self::Off => crate::lang::t("settings.update_off"),
         }
     }
 }
@@ -173,8 +173,12 @@ impl Config {
         }
     }
 
-    pub fn isolation_label(&self) -> &'static str {
-        if self.isolate_versions { "开启" } else { "关闭" }
+    pub fn isolation_label(&self) -> String {
+        if self.isolate_versions {
+            crate::lang::t("common.on")
+        } else {
+            crate::lang::t("common.off")
+        }
     }
 
     pub fn effective_memory_mb(&self) -> u64 {
@@ -190,10 +194,16 @@ impl Config {
 
     pub fn account_label(&self) -> String {
         match self.login_mode {
-            LoginMode::Offline => format!("离线 · {}", self.username),
+            LoginMode::Offline => {
+                format!("{} · {}", crate::lang::t("common.offline"), self.username)
+            }
             LoginMode::Microsoft => match &self.ms_name {
-                Some(name) => format!("微软 · {name}"),
-                None => "微软 · 未登录".to_string(),
+                Some(name) => format!("{} · {name}", crate::lang::t("common.microsoft")),
+                None => format!(
+                    "{} · {}",
+                    crate::lang::t("common.microsoft"),
+                    crate::lang::t("common.not_signed_in")
+                ),
             },
         }
     }

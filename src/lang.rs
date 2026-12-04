@@ -40,7 +40,7 @@ impl Lang {
             Self::En => "English",
             Self::ZhCn => "简体中文",
             Self::ZhTw => "繁體中文",
-            Self::Lzh => "文言文",
+            Self::Lzh => "文言",
         }
     }
 
@@ -50,11 +50,21 @@ impl Lang {
     }
 }
 
+/// 简体中文语言文件，直接编译进可执行文件，作为内置语言与回退文案。
+const ZH_CN_JSON: &str = include_str!("../lang/zh_cn.json");
+
+/// 判断语言文件版本是否匹配的标记词条：缺少它说明下载到的是旧格式文件。
+const SENTINEL_KEY: &str = "menu.launch_game";
+
 /// 语言文件的下载地址：优先 GitHub raw，失败再试 jsDelivr 加速。
 const LANG_BASE_URLS: [&str; 2] = [
     "https://raw.githubusercontent.com/tertauc/mc-nrel/main/lang",
     "https://cdn.jsdelivr.net/gh/tertauc/mc-nrel@main/lang",
 ];
+
+fn builtin() -> HashMap<String, String> {
+    serde_json::from_str(ZH_CN_JSON).unwrap_or_default()
+}
 
 fn table() -> &'static Mutex<HashMap<String, String>> {
     static TABLE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
@@ -67,12 +77,35 @@ fn cache_path(lang: Lang) -> std::path::PathBuf {
         .join(format!("{}.json", lang.code()))
 }
 
-/// 切换到指定语言：优先读本地缓存，简体中文直接使用内置文案。
+/// 语言文件格式版本：词条有增删时递增，旧缓存会自动重新下载。
+const LANG_REVISION: &str = "3";
+
+fn revision_path(lang: Lang) -> std::path::PathBuf {
+    config::cache_dir()
+        .join("lang")
+        .join(format!("{}.rev", lang.code()))
+}
+
+/// 缓存是否与当前语言文件版本一致。
+fn cache_valid(lang: Lang) -> bool {
+    cache_path(lang).is_file()
+        && std::fs::read_to_string(revision_path(lang))
+            .map(|text| text.trim() == LANG_REVISION)
+            .unwrap_or(false)
+}
+
+fn save_revision(lang: Lang) {
+    let _ = std::fs::write(revision_path(lang), LANG_REVISION);
+}
+
+/// 切换到指定语言：简体中文直接使用编译进 exe 的内置语言文件。
 pub fn set(lang: Lang) {
     let map = if lang == Lang::ZhCn {
-        HashMap::new()
+        builtin()
     } else {
-        load_cached(lang).unwrap_or_default()
+        load_cached(lang)
+            .filter(|map| map.contains_key(SENTINEL_KEY))
+            .unwrap_or_else(builtin)
     };
     *table().lock().unwrap() = map;
 }
@@ -83,7 +116,7 @@ pub fn ensure(client: &HttpClient, lang: Lang, force: bool) {
         set(lang);
         return;
     }
-    if !force && cache_path(lang).is_file() {
+    if !force && cache_valid(lang) {
         set(lang);
         return;
     }
@@ -92,6 +125,7 @@ pub fn ensure(client: &HttpClient, lang: Lang, force: bool) {
             if let Err(err) = save_cache(lang, &map) {
                 logs::info(format!("语言文件缓存失败：{err:#}"));
             }
+            save_revision(lang);
             install(map);
         }
         Err(err) => {
@@ -104,21 +138,44 @@ pub fn ensure(client: &HttpClient, lang: Lang, force: bool) {
     }
 }
 
+/// 启动器更新后，把已下载过的语言文件重新拉取一遍并覆盖本地缓存。
+pub fn refresh_cached(client: &HttpClient) {
+    for lang in Lang::ALL {
+        if lang == Lang::ZhCn || !cache_path(lang).is_file() {
+            continue;
+        }
+        match download(client, lang) {
+            Ok(map) => {
+                if let Err(err) = save_cache(lang, &map) {
+                    logs::info(format!("语言文件缓存失败：{err:#}"));
+                }
+                save_revision(lang);
+            }
+            Err(err) => logs::info(format!("刷新语言文件失败（{}）：{err:#}", lang.code())),
+        }
+    }
+}
+
 /// 把下载好的词条装进当前翻译表。
 pub fn install(map: HashMap<String, String>) {
     *table().lock().unwrap() = map;
 }
 
-/// 翻译一段界面文本；没有对应词条时原样返回。
-pub fn tr(text: &str) -> String {
-    if text.is_empty() {
+/// 按英文键取界面文本；没有对应词条时返回键本身。
+pub fn t(key: &str) -> String {
+    if key.is_empty() {
         return String::new();
     }
     let table = table().lock().unwrap();
-    match table.get(text) {
+    match table.get(key) {
         Some(value) => value.clone(),
-        None => text.to_string(),
+        None => key.to_string(),
     }
+}
+
+/// 翻译一段界面文本；没有对应词条时原样返回。
+pub fn tr(text: &str) -> String {
+    t(text)
 }
 
 /// 菜单等由多段组成的文本：整体匹配失败时，按两段以上空格拆开逐段翻译。
@@ -174,8 +231,8 @@ fn download(client: &HttpClient, lang: Lang) -> Result<HashMap<String, String>> 
             Ok(text) => {
                 let map: HashMap<String, String> =
                     serde_json::from_str(&text).with_context(|| format!("解析语言文件失败：{url}"))?;
-                if map.is_empty() {
-                    anyhow::bail!("语言文件为空：{url}");
+                if !map.contains_key(SENTINEL_KEY) {
+                    anyhow::bail!("语言文件版本过旧：{url}");
                 }
                 logs::info(format!("已获取语言文件：{}", lang.code()));
                 return Ok(map);

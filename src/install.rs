@@ -331,11 +331,11 @@ impl LocalVersion {
 
 pub fn kind_label(kind: &str) -> &'static str {
     match kind {
-        "release" => "正式版",
-        "snapshot" => "快照",
-        "old_beta" => "远古 Beta",
-        "old_alpha" => "远古 Alpha",
-        _ => "其他",
+        "release" => "version.release",
+        "snapshot" => "version.snapshot",
+        "old_beta" => "version.old_beta",
+        "old_alpha" => "version.old_alpha",
+        _ => "version.other",
     }
 }
 
@@ -425,9 +425,9 @@ pub fn ensure_installed(
             .with_size(client_artifact.size);
         if !jar_path.is_file() {
             crate::logs::info(format!("下载游戏客户端 {}", entry.id));
-            net::download_one(client, &task, "下载游戏客户端")?;
+            net::download_one(client, &task, &crate::lang::t("install.download_game_client"))?;
         } else {
-            net::download_one(client, &task, "校验游戏客户端")?;
+            net::download_one(client, &task, &crate::lang::t("install.verify_game_client"))?;
         }
     }
 
@@ -436,7 +436,7 @@ pub fn ensure_installed(
 
     if !plan.downloads.is_empty() {
         crate::logs::info(format!("下载依赖库 {} 个文件", plan.downloads.len()));
-        net::download_many(client, plan.downloads, "下载依赖库")?;
+        net::download_many(client, plan.downloads, &crate::lang::t("install.download_libraries"))?;
     }
 
     // 日志配置是可选项：镜像缺失时回退官方源，仍失败只提示不中断安装。
@@ -483,7 +483,7 @@ fn ensure_log_config(
         let task = DownloadTask::new(url, path.to_path_buf())
             .with_hash(file.sha1.clone())
             .with_size(file.size);
-        match net::download_one(client, &task, "下载日志配置") {
+        match net::download_one(client, &task, &crate::lang::t("install.download_log_config")) {
             Ok(()) => return Ok(()),
             Err(err) => last_err = Some(err),
         }
@@ -516,7 +516,7 @@ fn ensure_assets(
         let task = DownloadTask::new(cfg.mirror.rewrite(&index_ref.url), index_path.clone())
             .with_hash(index_ref.sha1.clone())
             .with_size(index_ref.size);
-        net::download_one(client, &task, "下载资源索引")?;
+        net::download_one(client, &task, &crate::lang::t("install.download_asset_index"))?;
     }
 
     if !index_path.is_file() {
@@ -544,7 +544,7 @@ fn ensure_assets(
 
     if !tasks.is_empty() {
         crate::logs::info(format!("下载游戏资源 {} 个文件", tasks.len()));
-        net::download_many(client, tasks, "下载游戏资源")?;
+        net::download_many(client, tasks, &crate::lang::t("install.download_assets"))?;
     }
 
     let is_virtual = index_ref.is_virtual || index.is_virtual;

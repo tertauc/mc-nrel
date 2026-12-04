@@ -10,10 +10,10 @@ pub enum MirrorKind {
 }
 
 impl MirrorKind {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Official => "官方源 (Mojang)",
-            Self::Bmclapi => "BMCLAPI 镜像 (推荐)",
+            Self::Official => crate::lang::t("mirror.official"),
+            Self::Bmclapi => crate::lang::t("mirror.bmclapi"),
         }
     }
 

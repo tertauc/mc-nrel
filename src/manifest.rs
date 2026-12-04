@@ -61,13 +61,13 @@ impl VersionManifest {
 impl VersionEntry {
     pub fn kind_label(&self) -> &'static str {
         match self.kind.as_str() {
-            "release" => "正式版",
-            "snapshot" => "快照",
-            "pending" => "待发布",
-            "unobfuscated" => "未混淆",
-            "old_beta" => "远古 Beta",
-            "old_alpha" => "远古 Alpha",
-            _ => "其他",
+            "release" => "version.release",
+            "snapshot" => "version.snapshot",
+            "pending" => "version.pending",
+            "unobfuscated" => "version.unobfuscated",
+            "old_beta" => "version.old_beta",
+            "old_alpha" => "version.old_alpha",
+            _ => "version.other",
         }
     }
 
