@@ -7,11 +7,12 @@ use crate::auth::Session;
 use crate::config::Config;
 use crate::install::{self, VersionJson};
 use crate::java::JavaInfo;
+use crate::lang::Lang;
 
-/// 首次启动前写入 options.txt 的初始项：简体中文、关闭旁白与无障碍引导。
+/// 启动前写入 options.txt：语言跟随启动器设置，并关闭旁白与无障碍引导。
 ///
-/// 只在该文件仍是“未完成首次引导”的状态时改动语言和旁白，
-/// 之后玩家在游戏里自行调整的设置不会被覆盖。
+/// 语言每次启动都同步，玩家在游戏内改语言会被启动器设置覆盖；
+/// 旁白与无障碍引导只在首次引导时改动。
 pub fn prepare_options(cfg: &Config, version: &VersionJson) -> Result<()> {
     let path = cfg.version_game_dir(&version.id).join("options.txt");
     if let Some(parent) = path.parent() {
@@ -29,8 +30,8 @@ pub fn prepare_options(cfg: &Config, version: &VersionJson) -> Result<()> {
         None => !path.is_file(),
     };
 
+    set_option(&mut lines, "lang", language_code(&version.id, cfg.language));
     if first_run {
-        set_option(&mut lines, "lang", language_code(&version.id));
         set_option(&mut lines, "narrator", "0");
     }
     set_option(&mut lines, "onboardAccessibility", "false");
@@ -47,18 +48,22 @@ pub fn prepare_options(cfg: &Config, version: &VersionJson) -> Result<()> {
 }
 
 /// 1.13 之前的版本使用大写的地区代码（zh_CN）。
-fn language_code(version_id: &str) -> &'static str {
+fn language_code(version_id: &str, lang: Lang) -> &'static str {
     let lower = version_id.to_ascii_lowercase();
-    if lower.starts_with('a') || lower.starts_with('b') {
-        return "zh_CN";
+    let legacy = lower.starts_with('a')
+        || lower.starts_with('b')
+        || (lower.strip_prefix("1.").and_then(|rest| rest.split('.').next()).is_some_and(|minor| {
+            minor.parse::<u32>().is_ok_and(|minor| minor < 13)
+        }));
+    if legacy {
+        return match lang {
+            Lang::En => "en_US",
+            Lang::ZhCn => "zh_CN",
+            Lang::ZhTw => "zh_TW",
+            Lang::Lzh => "lzh",
+        };
     }
-    if let Some(rest) = lower.strip_prefix("1.")
-        && let Some(minor) = rest.split('.').next()
-        && minor.parse::<u32>().is_ok_and(|minor| minor < 13)
-    {
-        return "zh_CN";
-    }
-    "zh_cn"
+    lang.game_lang()
 }
 
 fn set_option(lines: &mut Vec<String>, key: &str, value: &str) {

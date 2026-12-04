@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::lang::Lang;
 use crate::mirror::MirrorKind;
 
 const CONFIG_FILE: &str = "config.json";
@@ -88,6 +89,10 @@ pub struct Config {
     pub update_mode: UpdateMode,
     /// 启动时是否通过 hosts 加速 GitHub。
     pub github_accel: bool,
+    /// 界面语言。
+    pub language: Lang,
+    /// 是否已完成首次启动的语言选择。
+    pub language_chosen: bool,
     pub width: u32,
     pub height: u32,
     pub fullscreen: bool,
@@ -115,6 +120,8 @@ impl Default for Config {
             log_level: LogLevel::default(),
             update_mode: UpdateMode::default(),
             github_accel: false,
+            language: Lang::default(),
+            language_chosen: false,
             width: 854,
             height: 480,
             fullscreen: false,

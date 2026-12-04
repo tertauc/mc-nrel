@@ -4,6 +4,7 @@ mod config;
 mod hosts;
 mod install;
 mod java;
+mod lang;
 mod launch;
 mod logs;
 mod manifest;
@@ -27,16 +28,18 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::config::{Config, LogLevel, LoginMode, UpdateMode};
 use crate::install::VersionJson;
+use crate::lang::Lang;
 use crate::manifest::{VersionEntry, VersionManifest};
 use crate::mirror::MirrorKind;
 use crate::net::HttpClient;
 use crate::ui::{Ui, UiEvent};
 
-const MAIN_MENU: [&str; 5] = [
+const MAIN_MENU: [&str; 6] = [
     "启动游戏",
     "选择版本",
     "账户管理",
     "启动器设置",
+    "Minecraft 最新版内容",
     "退出",
 ];
 
@@ -129,6 +132,11 @@ fn run(ui: &mut Ui) -> Result<()> {
         cfg.game_dir().display(),
         cfg.isolation_label()
     ));
+
+    lang::ensure(&client, cfg.language, false);
+    if !cfg.language_chosen {
+        choose_language(ui, &client, &mut cfg)?;
+    }
 
     if cfg.github_accel {
         match hosts::apply(&client) {
@@ -226,12 +234,24 @@ fn run(ui: &mut Ui) -> Result<()> {
             MainAction::Settings => {
                 let owner = ACTIVE_THREAD.load(Ordering::SeqCst);
                 set_screen(ThreadScreen::Settings);
-                let result = settings_menu(ui, &mut cfg);
+                let result = settings_menu(ui, &mut cfg, &client);
                 if ACTIVE_THREAD.load(Ordering::SeqCst) == owner {
                     set_screen_at(owner, ThreadScreen::Main);
                 }
                 result
             }
+            MainAction::News => match &manifest {
+                Some(manifest) => {
+                    let owner = ACTIVE_THREAD.load(Ordering::SeqCst);
+                    set_screen(ThreadScreen::News);
+                    let result = news_menu(ui, &cfg, manifest);
+                    if ACTIVE_THREAD.load(Ordering::SeqCst) == owner {
+                        set_screen_at(owner, ThreadScreen::Main);
+                    }
+                    result
+                }
+                None => missing_manifest(ui),
+            },
             MainAction::Refresh => refresh_manifest(ui, &client, &cfg).map(|fresh| manifest = Some(fresh)),
             MainAction::Exit => break,
         };
@@ -271,6 +291,7 @@ enum MainAction {
     Versions,
     Account,
     Settings,
+    News,
     Refresh,
     Exit,
 }
@@ -282,6 +303,7 @@ impl MainAction {
             Self::Versions => "选择版本",
             Self::Account => "账户管理",
             Self::Settings => "启动器设置",
+            Self::News => "Minecraft 最新版内容",
             Self::Refresh => "刷新版本列表",
             Self::Exit => "退出",
         }
@@ -317,6 +339,7 @@ enum ThreadScreen {
     Versions,
     Account,
     Settings,
+    News,
 }
 
 impl ThreadScreen {
@@ -326,6 +349,7 @@ impl ThreadScreen {
             Self::Versions => "版本选择",
             Self::Account => "账户管理",
             Self::Settings => "启动器设置",
+            Self::News => "Minecraft 最新版内容",
         }
     }
 
@@ -335,6 +359,7 @@ impl ThreadScreen {
             Self::Versions => Some(MainAction::Versions),
             Self::Account => Some(MainAction::Account),
             Self::Settings => Some(MainAction::Settings),
+            Self::News => Some(MainAction::News),
         }
     }
 }
@@ -540,6 +565,7 @@ fn action_at(index: usize) -> MainAction {
         1 => MainAction::Versions,
         2 => MainAction::Account,
         3 => MainAction::Settings,
+        4 => MainAction::News,
         _ => MainAction::Exit,
     }
 }
@@ -652,6 +678,7 @@ fn dispatch_command(
         "/versions" | "/v" | "/select" => Some(MainAction::Versions),
         "/account" | "/a" => Some(MainAction::Account),
         "/settings" | "/s" => Some(MainAction::Settings),
+        "/news" | "/n" => Some(MainAction::News),
         "/refresh" | "/r" => Some(MainAction::Refresh),
         _ => None,
     };
@@ -674,6 +701,7 @@ fn dispatch_command(
                  /versions   打开版本选择（别名 /v）\n\
                  /account    打开账户管理（别名 /a）\n\
                  /settings   打开启动器设置（别名 /s）\n\
+                 /news       打开 Minecraft 最新版内容（别名 /n）\n\
                  /refresh    刷新版本列表（别名 /r）\n\
                  /thread     查看所有启动器线程（别名 /t）\n\
                  /thread new 新建线程并切换过去（/t new）\n\
@@ -851,6 +879,229 @@ fn menu_loop(
     }
 }
 
+/// Minecraft 新闻：展示最新预览版与最新正式版的更新日志入口。
+fn news_menu(ui: &mut Ui, cfg: &Config, manifest: &VersionManifest) -> Result<()> {
+    let options = news_options(manifest);
+    if options.is_empty() {
+        ui.alert("Minecraft 最新版内容", "版本列表里暂时没有可用的正式版或预览版本。")?;
+        return Ok(());
+    }
+    let items: Vec<String> = options.iter().map(|(label, _)| label.clone()).collect();
+    let env = CmdEnv { cfg };
+    let Some(index) = menu_loop(
+        ui,
+        "Minecraft 最新版内容",
+        "↑↓/滚轮 选择    Enter/点击 选择内容来源    Esc 返回",
+        true,
+        &[],
+        &items,
+        0,
+        &env,
+    )?
+    else {
+        return Ok(());
+    };
+    let (label, id) = &options[index.min(options.len() - 1)];
+
+    let sources = vec!["官网更新日志".to_string(), "Minecraft Wiki".to_string()];
+    let Some(source) = ui.pick(label, "选择要打开的内容来源", &sources, 0)? else {
+        return Ok(());
+    };
+    let url = if source == 0 {
+        article_url(id)
+    } else {
+        wiki_url(id, cfg.language)
+    };
+    auth::open_browser(&url);
+    logs::info(format!(
+        "打开 Minecraft 最新版内容：{label} · {} {url}",
+        sources[source]
+    ));
+    Ok(())
+}
+
+/// 根据版本列表决定最新版内容页展示哪些入口。
+///
+/// 最新预览版所属的正式版尚未发布时（如预览版 26.4-rc-1、正式版 26.3），
+/// 同时展示预览版与正式版；否则只展示最新正式版。
+/// 返回值中的第二项是版本号。
+fn news_options(manifest: &VersionManifest) -> Vec<(String, String)> {
+    let release = manifest.find(&manifest.latest.release);
+    let preview = manifest
+        .versions
+        .iter()
+        .filter(|entry| entry.kind == "snapshot")
+        .max_by(|a, b| a.release_time.cmp(&b.release_time));
+
+    if let Some(preview) = preview {
+        let base = preview_base(&preview.id);
+        if base != manifest.latest.release && !manifest.contains(base) {
+            let mut options = vec![(
+                format!("{}（{}）", lang::tr("最新预览版"), preview.id),
+                preview.id.clone(),
+            )];
+            if let Some(release) = release {
+                options.push((
+                    format!("{}（{}）", lang::tr("最新正式版"), release.id),
+                    release.id.clone(),
+                ));
+            }
+            return options;
+        }
+    }
+
+    match release {
+        Some(release) => vec![(
+            format!("{}（{}）", lang::tr("最新正式版"), release.id),
+            release.id.clone(),
+        )],
+        None => Vec::new(),
+    }
+}
+
+/// `26.4-rc-1` → `26.4`。
+fn preview_base(id: &str) -> &str {
+    id.split('-').next().unwrap_or(id)
+}
+
+/// 拼接 Minecraft 官网更新日志地址。
+///
+/// 正式版：`minecraft-java-edition-26-3`
+/// 预览版：`minecraft-26-4-release-candidate-1`、`minecraft-26-4-pre-release-1`、
+/// `minecraft-26-4-snapshot-7`
+fn article_url(id: &str) -> String {
+    let slug = match id.split_once('-') {
+        None => format!("minecraft-java-edition-{}", id.replace('.', "-")),
+        Some((base, suffix)) => {
+            let base = base.replace('.', "-");
+            let suffix = if let Some(number) = suffix.strip_prefix("rc-") {
+                format!("release-candidate-{number}")
+            } else if let Some(number) = suffix.strip_prefix("pre-") {
+                format!("pre-release-{number}")
+            } else {
+                suffix.to_string()
+            };
+            format!("minecraft-{base}-{suffix}")
+        }
+    };
+    format!("https://www.minecraft.net/zh-hans/article/{slug}")
+}
+
+/// 拼接 Minecraft Wiki 条目地址，按界面语言选择对应的 Wiki 与条目名。
+///
+/// 正式版条目为 `Java版26.3`（英文 Wiki 为 `Java Edition 26.3`，
+/// 文言 Wiki 为 `爪哇版二六點三`）；预览版按各 Wiki 的命名习惯展开，
+/// 例如 `Java Edition 26.4 Snapshot 10`、`爪哇版二六點四之候一`。
+fn wiki_url(id: &str, lang: Lang) -> String {
+    let encoded = url_encode(&wiki_page(id, lang));
+    match lang {
+        Lang::En => format!("https://minecraft.wiki/w/{encoded}"),
+        Lang::ZhCn => format!("https://zh.minecraft.wiki/w/{encoded}"),
+        Lang::ZhTw => format!("https://zh.minecraft.wiki/w/{encoded}?variant=zh-tw"),
+        Lang::Lzh => format!("https://lzh.minecraft.wiki/w/{encoded}"),
+    }
+}
+
+fn wiki_page(id: &str, lang: Lang) -> String {
+    let Some((base, kind, number)) = preview_parts(id) else {
+        return match lang {
+            Lang::En => format!("Java Edition {id}"),
+            Lang::Lzh => format!("爪哇版{}", lzh_digits(id)),
+            _ => format!("Java版{id}"),
+        };
+    };
+    match lang {
+        Lang::En => match kind {
+            "snapshot" => format!("Java Edition {base} Snapshot {number}"),
+            "pre" => format!("Java Edition {base} Pre-Release {number}"),
+            "rc" => format!("Java Edition {base} Release Candidate {number}"),
+            _ => id.to_string(),
+        },
+        Lang::Lzh => {
+            let Some(number) = lzh_number(number) else {
+                return format!("爪哇版{}", lzh_digits(id));
+            };
+            let base = lzh_digits(base);
+            match kind {
+                "snapshot" => format!("爪哇版{base}之快照{number}"),
+                "pre" => format!("爪哇版{base}之預{number}"),
+                "rc" => format!("爪哇版{base}之候{number}"),
+                _ => id.to_string(),
+            }
+        }
+        _ => {
+            if preview_base(id) == id {
+                format!("Java版{id}")
+            } else {
+                id.to_string()
+            }
+        }
+    }
+}
+
+/// 拆分 `26.4-rc-1` 这样的预览版号，返回（基础版本、类型、序号）。
+fn preview_parts(id: &str) -> Option<(&str, &str, &str)> {
+    let (base, suffix) = id.split_once('-')?;
+    let (kind, number) = suffix.split_once('-')?;
+    if number.parse::<u32>().is_err() {
+        return None;
+    }
+    Some((base, kind, number))
+}
+
+/// 文言 Wiki 用逐位汉字表示版本号：`26.4` → `二六點四`。
+fn lzh_digits(text: &str) -> String {
+    let mut out = String::new();
+    for ch in text.chars() {
+        match ch {
+            '0' => out.push('〇'),
+            '1' => out.push('一'),
+            '2' => out.push('二'),
+            '3' => out.push('三'),
+            '4' => out.push('四'),
+            '5' => out.push('五'),
+            '6' => out.push('六'),
+            '7' => out.push('七'),
+            '8' => out.push('八'),
+            '9' => out.push('九'),
+            '.' => out.push('點'),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// 序号用常规汉字数字：1 → 一，10 → 十，12 → 十二。
+fn lzh_number(text: &str) -> Option<String> {
+    let digits = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+    let value: u32 = text.parse().ok()?;
+    if value == 0 || value >= 100 {
+        return None;
+    }
+    let ones = |n: u32| digits[n as usize];
+    Some(match value {
+        1..=9 => ones(value).to_string(),
+        10 => "十".to_string(),
+        11..=19 => format!("十{}", ones(value % 10)),
+        _ if value.is_multiple_of(10) => format!("{}十", ones(value / 10)),
+        _ => format!("{}十{}", ones(value / 10), ones(value % 10)),
+    })
+}
+
+/// 对路径段做百分号编码，保证中文条目名在浏览器里可用。
+fn url_encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char);
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
 fn overview_rows(cfg: &Config, manifest: Option<&VersionManifest>) -> Vec<(&'static str, String)> {
     let mut rows: Vec<(&'static str, String)> = vec![
         ("账户", cfg.account_label()),
@@ -901,9 +1152,10 @@ fn launch_menu_label(cfg: &Config, manifest: &VersionManifest) -> String {
         .find(|local| local.id == id && local.installed)
         .or_else(|| locals.iter().find(|local| local.id == id))
         .map(|local| local.folder.clone());
+    let launch = lang::tr("启动游戏");
     match folder {
-        Some(folder) => format!("启动游戏 - {id} ({folder})"),
-        None => format!("启动游戏 - {id}"),
+        Some(folder) => format!("{launch} - {id} ({folder})"),
+        None => format!("{launch} - {id}"),
     }
 }
 
@@ -1714,7 +1966,7 @@ fn account_menu(ui: &mut Ui, client: &HttpClient, cfg: &mut Config) -> Result<()
     }
 }
 
-fn settings_menu(ui: &mut Ui, cfg: &mut Config) -> Result<()> {
+fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<()> {
     let mut selected = 0usize;
     loop {
         let items = vec![
@@ -1766,6 +2018,7 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config) -> Result<()> {
                 pad_label("GitHub 加速", 13),
                 if cfg.github_accel { "开启" } else { "关闭" }
             ),
+            format!("{}  {}", pad_label("语言", 13), cfg.language.label()),
         ];
 
         let Some(index) = ({
@@ -1985,9 +2238,48 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config) -> Result<()> {
                     hosts::restore();
                 }
             }
+            11 => {
+                let choices: Vec<String> =
+                    Lang::ALL.iter().map(|lang| lang.label().to_string()).collect();
+                let default = Lang::ALL
+                    .iter()
+                    .position(|lang| *lang == cfg.language)
+                    .unwrap_or(0);
+                let Some(choice) = ui.pick(
+                    "语言",
+                    "选择启动器界面语言，切换后立即生效",
+                    &choices,
+                    default,
+                )?
+                else {
+                    continue;
+                };
+                cfg.language = Lang::ALL[choice.min(Lang::ALL.len() - 1)];
+                cfg.language_chosen = true;
+                cfg.save()?;
+                lang::ensure(client, cfg.language, true);
+                logs::info(format!("界面语言切换为：{}", cfg.language.code()));
+            }
             _ => {}
         }
     }
+}
+
+/// 首次启动时的语言选择，选择结果写入配置。
+fn choose_language(ui: &mut Ui, client: &HttpClient, cfg: &mut Config) -> Result<()> {
+    let choices: Vec<String> = Lang::ALL.iter().map(|lang| lang.label().to_string()).collect();
+    if let Some(index) = ui.pick(
+        "选择语言 / Choose language",
+        "首次启动，请选择启动器界面语言；之后可在设置中修改。",
+        &choices,
+        0,
+    )? {
+        cfg.language = Lang::ALL[index.min(Lang::ALL.len() - 1)];
+    }
+    cfg.language_chosen = true;
+    cfg.save()?;
+    lang::ensure(client, cfg.language, true);
+    Ok(())
 }
 
 fn java_settings(ui: &mut Ui, cfg: &mut Config) -> Result<()> {
@@ -2277,6 +2569,7 @@ fn validate_username(text: &str) -> std::result::Result<(), String> {
 }
 
 fn pad_label(label: &str, width: usize) -> String {
-    let label_width = UnicodeWidthStr::width(label);
+    let label = lang::tr(label);
+    let label_width = UnicodeWidthStr::width(label.as_str());
     format!("{label}{}", " ".repeat(width.saturating_sub(label_width)))
 }

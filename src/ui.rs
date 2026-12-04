@@ -181,6 +181,8 @@ impl Ui {
 
     pub fn header(&mut self, title: &str, subtitle: &str) -> Result<()> {
         self.begin()?;
+        let title = crate::lang::tr(title);
+        let subtitle = crate::lang::tr(subtitle);
         self.print_line(
             &format!(
                 "  NREL  ·  Minecraft Launcher  v{}",
@@ -200,6 +202,11 @@ impl Ui {
     }
 
     pub fn card(&mut self, title: &str, rows: &[(&str, String)]) -> Result<()> {
+        let title = crate::lang::tr(title);
+        let rows: Vec<(String, String)> = rows
+            .iter()
+            .map(|(label, value)| (crate::lang::tr(label), crate::lang::tr(value)))
+            .collect();
         let inner_limit = (self.width as usize).saturating_sub(6).clamp(36, 76);
         let label_width = rows
             .iter()
@@ -211,7 +218,7 @@ impl Ui {
             .map(|(_, value)| UnicodeWidthStr::width(value.as_str()))
             .max()
             .unwrap_or(0);
-        let title_width = UnicodeWidthStr::width(title);
+        let title_width = UnicodeWidthStr::width(title.as_str());
         let inner = (label_width + value_width + 4)
             .max(title_width + 4)
             .min(inner_limit);
@@ -221,11 +228,11 @@ impl Ui {
             self.border_line("╭", inner)?;
         } else {
             self.border_line(
-                &format!("╭─ {} ", truncate(title, inner.saturating_sub(5))),
+                &format!("╭─ {} ", truncate(&title, inner.saturating_sub(5))),
                 inner,
             )?;
         }
-        for (label, value) in rows {
+        for (label, value) in &rows {
             if self.row >= self.height {
                 break;
             }
@@ -285,11 +292,8 @@ impl Ui {
             }
             let highlighted = index == selected;
             let hovered = self.hover == Some((self.row, index));
-            let text = format!(
-                "  {} {}",
-                if highlighted || hovered { "▶" } else { " " },
-                item
-            );
+            let item = crate::lang::tr_segments(item);
+            let text = format!("  {} {}", if highlighted || hovered { "▶" } else { " " }, item);
             let text = truncate(&text, self.width as usize);
             queue!(
                 self.out,
@@ -345,11 +349,8 @@ impl Ui {
             }
             let highlighted = index == selected;
             let hovered = self.hover == Some((self.row, index));
-            let text = format!(
-                "  {} {}",
-                if highlighted || hovered { "▶" } else { " " },
-                item
-            );
+            let item = crate::lang::tr_segments(item);
+            let text = format!("  {} {}", if highlighted || hovered { "▶" } else { " " }, item);
             let text = truncate(&text, self.width as usize);
             queue!(
                 self.out,
@@ -395,6 +396,7 @@ impl Ui {
             return Ok(());
         }
         let y = self.height - 1;
+        let hint = crate::lang::tr(hint);
         let button = " ‹ 返回 › ";
         let button_width = if back {
             UnicodeWidthStr::width(button)
@@ -407,7 +409,7 @@ impl Ui {
             MoveTo(0, y),
             Clear(ClearType::CurrentLine),
             SetForegroundColor(Color::DarkGrey),
-            Print(truncate(hint, limit)),
+            Print(truncate(&hint, limit)),
             ResetColor
         )?;
         if back {
@@ -643,6 +645,8 @@ impl Ui {
 
     fn message_page(&mut self, title: &str, message: &str, color: Color) -> Result<()> {
         self.begin()?;
+        let title = crate::lang::tr(title);
+        let message = crate::lang::tr(message);
         self.print_line(
             "  NREL  ·  Minecraft Launcher",
             Some(Color::Cyan),
