@@ -77,8 +77,8 @@ fn cache_path(lang: Lang) -> std::path::PathBuf {
         .join(format!("{}.json", lang.code()))
 }
 
-/// 语言文件格式版本：词条有增删时递增，旧缓存会自动重新下载。
-const LANG_REVISION: &str = "3";
+/// 语言文件缓存版本与启动器版本绑定：仅当启动器更新时才会重新下载。
+const LANG_REVISION: &str = env!("CARGO_PKG_VERSION");
 
 fn revision_path(lang: Lang) -> std::path::PathBuf {
     config::cache_dir()
@@ -110,13 +110,13 @@ pub fn set(lang: Lang) {
     *table().lock().unwrap() = map;
 }
 
-/// 确保语言文件可用。`force` 为真时强制重新下载（设置里切换语言时使用）。
-pub fn ensure(client: &HttpClient, lang: Lang, force: bool) {
+/// 确保语言文件可用：当前启动器版本已缓存则直接使用，否则下载。
+pub fn ensure(client: &HttpClient, lang: Lang) {
     if lang == Lang::ZhCn {
         set(lang);
         return;
     }
-    if !force && cache_valid(lang) {
+    if cache_valid(lang) {
         set(lang);
         return;
     }
@@ -134,24 +134,6 @@ pub fn ensure(client: &HttpClient, lang: Lang, force: bool) {
                 lang.code()
             ));
             set(Lang::ZhCn);
-        }
-    }
-}
-
-/// 启动器更新后，把已下载过的语言文件重新拉取一遍并覆盖本地缓存。
-pub fn refresh_cached(client: &HttpClient) {
-    for lang in Lang::ALL {
-        if lang == Lang::ZhCn || !cache_path(lang).is_file() {
-            continue;
-        }
-        match download(client, lang) {
-            Ok(map) => {
-                if let Err(err) = save_cache(lang, &map) {
-                    logs::info(format!("语言文件缓存失败：{err:#}"));
-                }
-                save_revision(lang);
-            }
-            Err(err) => logs::info(format!("刷新语言文件失败（{}）：{err:#}", lang.code())),
         }
     }
 }

@@ -133,7 +133,7 @@ fn run(ui: &mut Ui) -> Result<()> {
         cfg.isolation_label()
     ));
 
-    lang::ensure(&client, cfg.language, false);
+    lang::ensure(&client, cfg.language);
     if !cfg.language_chosen {
         choose_language(ui, &client, &mut cfg)?;
     }
@@ -1216,8 +1216,6 @@ fn check_update(ui: &mut Ui, client: &HttpClient, cfg: &Config) -> Result<()> {
         ui.alert(&lang::t("update.failed"), &format!("{err:#}"))?;
         return Ok(());
     }
-    // 启动器已更新：把下载过的语言文件同步到新版本，避免沿用旧文案。
-    lang::refresh_cached(client);
     RELAUNCH.store(true, Ordering::SeqCst);
     Ok(())
 }
@@ -2315,7 +2313,7 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
                 cfg.language = Lang::ALL[choice.min(Lang::ALL.len() - 1)];
                 cfg.language_chosen = true;
                 cfg.save()?;
-                lang::ensure(client, cfg.language, true);
+                lang::ensure(client, cfg.language);
                 logs::info(format!("界面语言切换为：{}", cfg.language.code()));
             }
             _ => {}
@@ -2336,7 +2334,7 @@ fn choose_language(ui: &mut Ui, client: &HttpClient, cfg: &mut Config) -> Result
     }
     cfg.language_chosen = true;
     cfg.save()?;
-    lang::ensure(client, cfg.language, true);
+    lang::ensure(client, cfg.language);
     Ok(())
 }
 
