@@ -24,7 +24,7 @@ pub enum Lang {
 }
 
 impl Lang {
-    pub const ALL: [Lang; 4] = [Lang::ZhCn, Lang::En, Lang::ZhTw, Lang::Lzh];
+    pub const ALL: [Lang; 4] = [Lang::ZhCn, Lang::ZhTw, Lang::Lzh, Lang::En];
 
     pub fn code(self) -> &'static str {
         match self {

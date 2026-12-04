@@ -994,8 +994,8 @@ fn wiki_url(id: &str, lang: Lang) -> String {
     let encoded = url_encode(&wiki_page(id, lang));
     match lang {
         Lang::En => format!("https://minecraft.wiki/w/{encoded}"),
-        Lang::ZhCn => format!("https://zh.minecraft.wiki/w/{encoded}"),
-        Lang::ZhTw => format!("https://zh.minecraft.wiki/w/{encoded}?variant=zh-tw"),
+        // 简体与繁体共用中文 Wiki：页面用字由 Wiki 内的转换设置决定，地址本身不区分。
+        Lang::ZhCn | Lang::ZhTw => format!("https://zh.minecraft.wiki/w/{encoded}"),
         Lang::Lzh => format!("https://lzh.minecraft.wiki/w/{encoded}"),
     }
 }
