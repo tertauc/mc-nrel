@@ -52,6 +52,8 @@ pub struct Ui {
     hover_back: bool,
     /// 底部提示行绘制前的正文结束行，用于清除正文与底栏之间的残留。
     gap_start: Option<u16>,
+    /// 当前帧底部是否显示“返回”按钮，供错误日志过期后恢复。
+    footer_state: Option<bool>,
 }
 
 impl Ui {
@@ -75,6 +77,7 @@ impl Ui {
             back_row: None,
             hover_back: false,
             gap_start: None,
+            footer_state: None,
         })
     }
 
@@ -104,6 +107,7 @@ impl Ui {
         self.clicks.clear();
         self.back_row = None;
         self.gap_start = None;
+        self.footer_state = None;
         if resized {
             queue!(self.out, Clear(ClearType::All), MoveTo(0, 0))?;
         } else {
@@ -121,6 +125,47 @@ impl Ui {
         };
         for row in start..end {
             queue!(self.out, MoveTo(0, row), Clear(ClearType::CurrentLine))?;
+        }
+        // 最近 3 秒内的错误日志覆盖在底行显示。
+        self.draw_error()?;
+        self.out.flush()?;
+        Ok(())
+    }
+
+    /// 在底行绘制最近 3 秒内的错误日志；没有可显示内容时返回 false。
+    fn draw_error(&mut self) -> Result<bool> {
+        if self.height == 0 {
+            return Ok(false);
+        }
+        let Some(message) = crate::logs::latest_error(Duration::from_secs(3)) else {
+            return Ok(false);
+        };
+        let text = truncate(&format!("[ERROR] {message}"), self.width as usize);
+        queue!(
+            self.out,
+            MoveTo(0, self.height - 1),
+            Clear(ClearType::CurrentLine),
+            SetForegroundColor(Color::Red),
+            Print(text),
+            ResetColor
+        )?;
+        Ok(true)
+    }
+
+    /// 空闲时刷新底行：优先显示错误日志，过期后恢复返回按钮或清空。
+    pub fn tick(&mut self) -> Result<()> {
+        if !self.draw_error()?
+            && let Some(back) = self.footer_state
+        {
+            if back {
+                self.footer("", true)?;
+            } else if self.height > 0 {
+                queue!(
+                    self.out,
+                    MoveTo(0, self.height - 1),
+                    Clear(ClearType::CurrentLine)
+                )?;
+            }
         }
         self.out.flush()?;
         Ok(())
@@ -392,29 +437,17 @@ impl Ui {
         Ok(())
     }
 
-    /// 绘制底部提示行；`back` 为真时在右下角显示“返回”按钮（仅鼠标可点击）。
-    pub fn footer(&mut self, hint: &str, back: bool) -> Result<()> {
+    /// 绘制底部区域；操作提示已移除，`back` 为真时只在右下角显示“返回”按钮。
+    pub fn footer(&mut self, _hint: &str, back: bool) -> Result<()> {
         if self.height == 0 {
             return Ok(());
         }
         let y = self.height - 1;
-        let hint = crate::lang::tr(hint);
-        let button = crate::lang::t("dialog.back");
-        let button_width = if back {
-            UnicodeWidthStr::width(button.as_str())
-        } else {
-            0
-        };
-        let limit = (self.width as usize).saturating_sub(button_width + 1);
-        queue!(
-            self.out,
-            MoveTo(0, y),
-            Clear(ClearType::CurrentLine),
-            SetForegroundColor(Color::DarkGrey),
-            Print(truncate(&hint, limit)),
-            ResetColor
-        )?;
+        self.footer_state = Some(back);
+        queue!(self.out, MoveTo(0, y), Clear(ClearType::CurrentLine))?;
         if back {
+            let button = crate::lang::t("dialog.back");
+            let button_width = UnicodeWidthStr::width(button.as_str());
             let x = self.width.saturating_sub(button_width as u16 + 1);
             queue!(self.out, MoveTo(x, y))?;
             if self.hover_back {
@@ -567,55 +600,6 @@ impl Ui {
         Ok(())
     }
 
-    /// 底部命令输入行（最后一行）。
-    pub fn prompt_line(&mut self, text: &str) -> Result<()> {
-        if self.height == 0 {
-            return Ok(());
-        }
-        let y = self.height - 1;
-        let text = crate::lang::tr(text);
-        queue!(
-            self.out,
-            MoveTo(0, y),
-            Clear(ClearType::CurrentLine),
-            SetForegroundColor(Color::Cyan),
-            SetAttribute(Attribute::Bold),
-            Print(truncate(&text, self.width as usize)),
-            ResetColor,
-            SetAttribute(Attribute::Reset)
-        )?;
-        self.row = self.height;
-        Ok(())
-    }
-
-    /// 命令模式的状态/错误提示行（倒数第二行）。
-    pub fn status_line(&mut self, text: &str, error: bool) -> Result<()> {
-        if self.height < 2 {
-            return Ok(());
-        }
-        let y = self.height - 2;
-        let text = crate::lang::tr(text);
-        queue!(
-            self.out,
-            MoveTo(0, y),
-            Clear(ClearType::CurrentLine),
-            SetForegroundColor(if error { Color::Red } else { Color::DarkGrey }),
-            Print(truncate(&text, self.width as usize)),
-            ResetColor
-        )?;
-        Ok(())
-    }
-
-    /// 清除底部两行（命令模式退出时使用）。
-    pub fn clear_bottom(&mut self) -> Result<()> {
-        for y in [self.height.saturating_sub(2), self.height.saturating_sub(1)] {
-            if y < self.height {
-                queue!(self.out, MoveTo(0, y), Clear(ClearType::CurrentLine))?;
-            }
-        }
-        Ok(())
-    }
-
     pub fn begin_work(
         &mut self,
         title: impl std::fmt::Display,
@@ -641,11 +625,6 @@ impl Ui {
     /// 全屏错误/提示页，按键后返回。
     pub fn alert(&mut self, title: &str, message: &str) -> Result<()> {
         self.message_page(title, message, Color::Grey)
-    }
-
-    /// 信息页：正文用青色，与错误提示区分开。
-    pub fn notice(&mut self, title: &str, message: &str) -> Result<()> {
-        self.message_page(title, message, Color::Cyan)
     }
 
     fn message_page(&mut self, title: &str, message: &str, color: Color) -> Result<()> {
@@ -735,6 +714,7 @@ impl Ui {
 
             let Some(ui_event) = self.poll_event(BLINK_INTERVAL)? else {
                 blink = !blink;
+                self.tick()?;
                 continue;
             };
             // 鼠标移动只会带来重绘，不应重置光标相位，否则光标会快速闪烁。
@@ -853,6 +833,7 @@ impl Drop for Ui {
     }
 }
 
+#[cfg(windows)]
 const UTF8_CODEPAGE: u32 = 65001;
 
 /// 将控制台输入/输出代码页切换为 UTF-8，返回切换前的代码页用于还原。

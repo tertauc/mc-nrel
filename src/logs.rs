@@ -4,6 +4,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
@@ -15,6 +16,8 @@ static FILE: Mutex<Option<File>> = Mutex::new(None);
 static PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// 是否记录“全部”（含调试）日志。
 static ALL: AtomicBool = AtomicBool::new(false);
+/// 最近一条错误日志及其发生时间，供界面底部短暂展示。
+static LATEST_ERROR: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 
 /// 创建本次运行的日志文件，文件名为 `YYYYMMdd-hh-mm-ss.log`，存放于 `.nrel-cache/logs`。
 ///
@@ -63,9 +66,41 @@ pub fn info(message: impl fmt::Display) {
     write("INFO", &message.to_string());
 }
 
-/// 记录错误级日志。
+/// 记录错误级日志，同时更新界面底部展示的最新错误。
 pub fn error(message: impl fmt::Display) {
-    write("ERROR", &message.to_string());
+    let message = message.to_string();
+    if let Ok(mut guard) = LATEST_ERROR.lock() {
+        *guard = Some((message.clone(), Instant::now()));
+    }
+    write("ERROR", &message);
+}
+
+/// 取最近 `max_age` 内的一条错误日志，用于界面底部提示。
+pub fn latest_error(max_age: Duration) -> Option<String> {
+    let guard = LATEST_ERROR.lock().ok()?;
+    let (message, at) = guard.as_ref()?;
+    (at.elapsed() <= max_age).then(|| message.clone())
+}
+
+/// 捕获 panic 并写入日志，便于排查异常退出。
+pub fn install_panic_hook() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let payload = info.payload();
+        let message = if let Some(text) = payload.downcast_ref::<&str>() {
+            (*text).to_string()
+        } else if let Some(text) = payload.downcast_ref::<String>() {
+            text.clone()
+        } else {
+            "未知错误".to_string()
+        };
+        let location = info
+            .location()
+            .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()))
+            .unwrap_or_default();
+        error(format!("程序异常退出：{message}（{location}）"));
+        default(info);
+    }));
 }
 
 /// 仅在“全部”等级下记录调试日志（消息按需构造）。
@@ -76,6 +111,7 @@ pub fn detail(message: impl FnOnce() -> String) {
 }
 
 fn write(tag: &str, message: &str) {
+    // 日志文件名已按日期区分，行内只记录时间。
     let (_, time) = now_parts();
     if let Ok(mut guard) = FILE.lock()
         && let Some(file) = guard.as_mut()

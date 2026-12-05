@@ -309,9 +309,9 @@ impl HttpClient {
         };
         request = request
             .with_header("User-Agent", &self.user_agent)
-            .with_timeout(REQUEST_TIMEOUT_SECS as i32);
+            .with_timeout(REQUEST_TIMEOUT_SECS);
         for (name, value) in headers {
-            request = request.with_header(name, value);
+            request = request.with_header(*name, value.as_str());
         }
         if let Some(body) = body {
             request = request.with_body(body);

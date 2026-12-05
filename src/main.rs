@@ -100,6 +100,7 @@ fn main() {
         let _ = std::fs::remove_file(dir.join("nrel-old.exe"));
     }
     hosts::install_console_handler();
+    logs::install_panic_hook();
     match Ui::enter() {
         Ok(mut ui) => {
             let result = run(&mut ui);
@@ -120,6 +121,9 @@ fn run(ui: &mut Ui) -> Result<()> {
     let mut cfg = Config::load();
     let client = net::client()?;
 
+    // 先用本地语言文件初始化文案，保证启动日志本身也是正确语言。
+    lang::set(cfg.language);
+
     // 每次启动创建独立的日志文件，放在 .nrel-cache 中。
     if let Err(err) = logs::init(cfg.log_level) {
         logs::error(format!("日志初始化失败：{err:#}"));
@@ -133,41 +137,40 @@ fn run(ui: &mut Ui) -> Result<()> {
         cfg.isolation_label()
     ));
 
-    lang::ensure(&client, cfg.language);
+    // 语言文件、GitHub 加速、更新检查全部放到后台，先用本地缓存进入界面。
+    refresh_language_in_background(client.clone(), cfg.language);
     if !cfg.language_chosen {
         choose_language(ui, &client, &mut cfg)?;
     }
 
     if cfg.github_accel {
-        match hosts::apply(&client) {
-            Ok(()) => {}
-            Err(err) => logs::info(format!("GitHub 加速未生效：{err:#}")),
-        }
+        let client = client.clone();
+        std::thread::spawn(move || {
+            if let Err(err) = hosts::apply(&client) {
+                logs::info(format!("GitHub 加速未生效：{err:#}"));
+            }
+        });
     } else {
         // 关闭加速时顺带清理上次可能残留的条目。
         hosts::restore();
     }
 
     if update::should_check(cfg.update_mode) {
-        check_update(ui, &client, &cfg)?;
-        if RELAUNCH.load(Ordering::SeqCst) {
-            return Ok(());
-        }
+        check_update_in_background(client.clone());
     }
 
-    let mut manifest = match load_manifest(ui, &client, &cfg, false) {
-        Ok(manifest) => Some(manifest),
-        Err(err) => {
-            ui.alert(
-                &lang::t("update.fetch_failed"),
-                &format!(
-                    "{err:#}\n\n{}",
-                    lang::t("update.retry_hint")
-                ),
-            )?;
-            None
-        }
-    };
+    // 先用本地缓存立即显示版本列表，联网刷新放到后台。
+    let mut manifest = manifest::read_cached();
+    if let Some(cached) = &manifest {
+        logs::info(format!(
+            "使用本地缓存的版本列表：共 {} 个版本，最新正式版 {}",
+            cached.versions.len(),
+            cached.latest.release
+        ));
+    } else {
+        logs::info("本地没有版本列表缓存，正在后台获取");
+    }
+    refresh_manifest_in_background(client.clone(), cfg.mirror);
 
     init_threads();
 
@@ -176,26 +179,29 @@ fn run(ui: &mut Ui) -> Result<()> {
         if QUIT_REQUESTED.load(Ordering::SeqCst) {
             break;
         }
+        // 后台检查到新版本时，回到主循环再弹出提示或自动更新。
+        if let Some(release) = PENDING_RELEASE.lock().unwrap().take()
+            && cfg.update_mode != UpdateMode::Off
+        {
+            prompt_update(ui, &client, &cfg, release)?;
+            if RELAUNCH.load(Ordering::SeqCst) {
+                break;
+            }
+        }
+        if let Some(fresh) = BACKGROUND_MANIFEST.lock().unwrap().take() {
+            manifest = Some(fresh);
+        }
         if selected >= MAIN_MENU.len() {
             selected = 0;
         }
-        let mut items: Vec<String> = MAIN_MENU.iter().map(|item| lang::t(item)).collect();
-        if let Some(manifest) = manifest.as_ref() {
-            items[0] = launch_menu_label(&cfg, manifest);
-        }
         let mirror_before = cfg.mirror;
-        let pending = PENDING_ACTION.lock().unwrap().take();
         // 线程切回时恢复到它原先停留的界面。
-        let action = match pending.or_else(|| active_screen().action()) {
+        let action = match active_screen().action() {
             Some(action) => action,
-            None => {
-                let env = CmdEnv { cfg: &cfg };
-                match main_menu(ui, &cfg, manifest.as_ref(), &items, &mut selected, &env)? {
-                    Some(action) => action,
-                    // 切换线程等操作需要重新按当前线程的界面状态路由。
-                    None => continue,
-                }
-            }
+            None => match main_menu(ui, &cfg, manifest.as_ref(), &mut selected)? {
+                Some(action) => action,
+                None => continue,
+            },
         };
         logs::info(format!("执行操作：{}", action.label()));
         let result = match action {
@@ -253,7 +259,6 @@ fn run(ui: &mut Ui) -> Result<()> {
                 }
                 None => missing_manifest(ui),
             },
-            MainAction::Refresh => refresh_manifest(ui, &client, &cfg).map(|fresh| manifest = Some(fresh)),
             MainAction::Exit => break,
         };
 
@@ -293,7 +298,6 @@ enum MainAction {
     Account,
     Settings,
     News,
-    Refresh,
     Exit,
 }
 
@@ -305,33 +309,18 @@ impl MainAction {
             Self::Account => lang::t("menu.account"),
             Self::Settings => lang::t("menu.settings"),
             Self::News => lang::t("menu.news"),
-            Self::Refresh => lang::t("menu.refresh_versions"),
             Self::Exit => lang::t("menu.exit"),
         }
     }
 }
 
-/// 一条命令执行后的结果。
-enum CommandResult {
-    /// 已处理，继续停留在当前界面。
-    Handled,
-    /// 请返回主界面。
-    Main,
-    /// 退出启动器。
-    Quit,
-    /// 直接执行某个主菜单动作。
-    Action(MainAction),
-}
-
-/// 供命令处理使用的应用上下文。
-struct CmdEnv<'a> {
-    cfg: &'a Config,
-}
-
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// 更新完成后需要重启启动器。
 static RELAUNCH: AtomicBool = AtomicBool::new(false);
-static PENDING_ACTION: Mutex<Option<MainAction>> = Mutex::new(None);
+/// 后台刷新成功后待主循环取走的最新版本列表。
+static BACKGROUND_MANIFEST: Mutex<Option<VersionManifest>> = Mutex::new(None);
+/// 后台检查到的新版本，等待主循环弹出更新提示。
+static PENDING_RELEASE: Mutex<Option<update::Release>> = Mutex::new(None);
 
 /// 线程当前停留的界面，切换线程时据此恢复。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -453,89 +442,29 @@ fn thread_label() -> String {
     )
 }
 
-fn threads_report() -> String {
-    let list = THREADS.lock().unwrap();
-    let active = ACTIVE_THREAD.load(Ordering::SeqCst);
-    let mut text = String::new();
-    for (index, thread) in list.iter().enumerate() {
-        let marker = if index == active { "▶ " } else { "  " };
-        let status = thread.status.lock().unwrap().clone();
-        text.push_str(&format!(
-            "{marker}{} {}    {status}    {}：{}\n",
-            lang::t("home.thread"),
-            index + 1,
-            lang::t("common.interface"),
-            thread.screen.label()
-        ));
-    }
-    text.push_str(&format!("\n{}", lang::t("command.thread_footer")));
-    text
-}
-
-fn create_thread() -> usize {
-    let mut list = THREADS.lock().unwrap();
-    list.push(new_thread());
-    let index = list.len() - 1;
-    ACTIVE_THREAD.store(index, Ordering::SeqCst);
-    index
-}
-
-fn switch_thread(index: usize) -> Result<usize> {
-    let list = THREADS.lock().unwrap();
-    if index >= list.len() {
-        bail!("线程 {} 不存在", index + 1);
-    }
-    drop(list);
-    ACTIVE_THREAD.store(index, Ordering::SeqCst);
-    Ok(index)
-}
-
-/// 删除一个空闲线程，并自动修正当前线程下标。
-fn delete_thread(index: usize) -> Result<usize> {
-    let mut list = THREADS.lock().unwrap();
-    if list.len() <= 1 {
-        bail!("至少需要保留一个线程");
-    }
-    if index >= list.len() {
-        bail!("线程 {} 不存在", index + 1);
-    }
-    let status = list[index].status.lock().unwrap().clone();
-    let starting = lang::t("common.starting");
-    let running = lang::t("common.running");
-    if status.starts_with(&starting) || status.starts_with(&running) {
-        bail!("线程 {} 正在运行游戏，无法删除", index + 1);
-    }
-    let len = list.len();
-    list.remove(index);
-    let mut active = ACTIVE_THREAD.load(Ordering::SeqCst);
-    if active > index {
-        active -= 1;
-    }
-    active = active.min(len - 2);
-    ACTIVE_THREAD.store(active, Ordering::SeqCst);
-    Ok(active)
-}
-
 const MAIN_HINT: &str = "hint.main";
 
 fn main_menu(
     ui: &mut Ui,
     cfg: &Config,
     manifest: Option<&VersionManifest>,
-    items: &[String],
     selected: &mut usize,
-    env: &CmdEnv,
 ) -> Result<Option<MainAction>> {
     loop {
-        if *selected >= items.len() {
+        if *selected >= MAIN_MENU.len() {
             *selected = 0;
+        }
+        // 每帧重新取文案，后台语言文件加载完成后能立即生效。
+        let mut items: Vec<String> = MAIN_MENU.iter().map(|item| lang::t(item)).collect();
+        if let Some(manifest) = manifest {
+            items[0] = launch_menu_label(cfg, manifest);
         }
         // 每次重绘都重新读取线程状态，游戏退出后界面能自动更新。
         let rows = overview_rows(cfg, manifest);
         ui.header(&lang::t("home.title"), &lang::t(MAIN_HINT))?;
         ui.card("", &rows)?;
         ui.blank()?;
-        ui.menu(items, *selected)?;
+        ui.menu(&items, *selected)?;
         ui.footer(&lang::t(MAIN_HINT), false)?;
         ui.flush()?;
 
@@ -543,14 +472,6 @@ fn main_menu(
         let Some(event) = ui.poll_event(Duration::from_millis(800))? else {
             continue;
         };
-        if let Some(result) = maybe_command(ui, &event, env, true)? {
-            match result {
-                CommandResult::Action(action) => return Ok(Some(action)),
-                CommandResult::Quit => return Ok(Some(MainAction::Exit)),
-                // 线程切换或 /main：交回主循环按新线程的界面状态重新路由。
-                CommandResult::Main | CommandResult::Handled => return Ok(None),
-            }
-        }
         match event {
             UiEvent::Key(key) => match key.code {
                 KeyCode::Up => *selected = ui::cycle_step(*selected, items.len(), -1),
@@ -575,219 +496,6 @@ fn action_at(index: usize) -> MainAction {
         4 => MainAction::News,
         _ => MainAction::Exit,
     }
-}
-
-/// vim 风格的底部命令模式：按 `/` 唤起，删到连 `/` 都没有时自动退出。
-fn command_mode(ui: &mut Ui) -> Result<Option<String>> {
-    let mut buffer = String::from("/");
-    let mut blink = true;
-
-    loop {
-        let caret = if blink { "▏" } else { " " };
-        ui.prompt_line(&format!("  {buffer}{caret}"))?;
-        ui.status_line(&lang::t("dialog.command_mode"), false)?;
-        ui.flush()?;
-
-        let Some(event) = ui.poll_event(ui::BLINK_INTERVAL)? else {
-            blink = !blink;
-            continue;
-        };
-        blink = true;
-        let UiEvent::Key(key) = event else {
-            continue;
-        };
-        match key.code {
-            KeyCode::Esc => return Ok(None),
-            KeyCode::Enter => {
-                let command = buffer.trim().to_string();
-                if command == "/" {
-                    return Ok(None);
-                }
-                return Ok(Some(command));
-            }
-            KeyCode::Backspace => {
-                buffer.pop();
-                if buffer.is_empty() {
-                    return Ok(None);
-                }
-            }
-            KeyCode::Char(c)
-                if !key
-                    .modifiers
-                    .contains(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-            {
-                buffer.push(c);
-            }
-            _ => {}
-        }
-    }
-}
-
-/// 任意界面按 `/` 即进入命令模式；返回 `None` 表示该事件不是命令。
-fn maybe_command(
-    ui: &mut Ui,
-    event: &UiEvent,
-    env: &CmdEnv,
-    in_main: bool,
-) -> Result<Option<CommandResult>> {
-    let UiEvent::Key(key) = event else {
-        return Ok(None);
-    };
-    if key.code != KeyCode::Char('/')
-        || key
-            .modifiers
-            .contains(KeyModifiers::CONTROL | KeyModifiers::ALT)
-    {
-        return Ok(None);
-    }
-
-    let result = match command_mode(ui)? {
-        Some(command) => {
-            logs::detail(|| format!("执行命令：{command}"));
-            dispatch_command(ui, env, &command, in_main)?
-        }
-        None => return Ok(None),
-    };
-    ui.clear_bottom()?;
-    ui.flush()?;
-    Ok(Some(result))
-}
-
-fn dispatch_command(
-    ui: &mut Ui,
-    env: &CmdEnv,
-    command: &str,
-    in_main: bool,
-) -> Result<CommandResult> {
-    let raw = command.trim();
-    let normalized = raw
-        .strip_prefix("/t ")
-        .or_else(|| raw.strip_prefix("/th "))
-        .map(|rest| format!("/thread {}", rest.trim()));
-    let cmd = normalized.as_deref().unwrap_or(raw);
-    match cmd {
-        "/quit" | "/q" | "/exit" => {
-            QUIT_REQUESTED.store(true, Ordering::SeqCst);
-            return Ok(CommandResult::Quit);
-        }
-        "/main" | "/home" => {
-            return Ok(if in_main {
-                CommandResult::Handled
-            } else {
-                CommandResult::Main
-            });
-        }
-        _ => {}
-    }
-
-    let action = match cmd {
-        "/launch" | "/l" | "/play" => Some(MainAction::Launch),
-        "/versions" | "/v" | "/select" => Some(MainAction::Versions),
-        "/account" | "/a" => Some(MainAction::Account),
-        "/settings" | "/s" => Some(MainAction::Settings),
-        "/news" | "/n" => Some(MainAction::News),
-        "/refresh" | "/r" => Some(MainAction::Refresh),
-        _ => None,
-    };
-    if let Some(action) = action {
-        if in_main {
-            return Ok(CommandResult::Action(action));
-        }
-        *PENDING_ACTION.lock().unwrap() = Some(action);
-        return Ok(CommandResult::Main);
-    }
-
-    match cmd {
-        "/help" | "/h" | "/?" => {
-            ui.notice(&lang::t("dialog.command_help"), &lang::t("command.help"))?;
-        }
-        "/version" => {
-            ui.notice(
-                &lang::t("dialog.version_info"),
-                &format!(
-                    "NREL v{}\n{}：{}\n{}",
-                    env!("CARGO_PKG_VERSION"),
-                    lang::t("home.game_dir"),
-                    env.cfg.game_dir().display(),
-                    thread_label()
-                ),
-            )?;
-        }
-        "/dir" => {
-            ui.notice(&lang::t("home.game_dir"), &env.cfg.game_dir().display().to_string())?;
-        }
-        "/thread" | "/threads" | "/t" | "/th" => {
-            ui.notice(&lang::t("dialog.threads"), &threads_report())?;
-        }
-        "/thread new" => {
-            let index = create_thread();
-            logs::info(format!("新建启动器线程 {}", index + 1));
-            let created = lang::t("dialog.thread_created").replacen("{}", &(index + 1).to_string(), 1);
-            ui.notice(
-                &lang::t("dialog.new_thread"),
-                &format!("{created}\n\n{}", threads_report()),
-            )?;
-            return Ok(CommandResult::Main);
-        }
-        _ if cmd.starts_with("/thread del") => {
-            let value = cmd.trim_start_matches("/thread del").trim();
-            match value.parse::<usize>() {
-                Ok(number) if number >= 1 => match delete_thread(number - 1) {
-                    Ok(_) => {
-                        let deleted = lang::t("dialog.thread_deleted").replacen("{}", &number.to_string(), 1);
-                        ui.notice(
-                            &lang::t("dialog.delete_thread"),
-                            &format!("{deleted}\n\n{}", threads_report()),
-                        )?;
-                        return Ok(CommandResult::Main);
-                    }
-                    Err(err) => {
-                        ui.alert(&lang::t("error.cannot_delete_thread"), &format!("{err:#}"))?;
-                    }
-                },
-                _ => {
-                    ui.notice(
-                        &lang::t("dialog.command_usage"),
-                        &lang::t("command.thread_del_usage"),
-                    )?;
-                }
-            }
-        }
-        _ if cmd.starts_with("/thread ") => {
-            let value = cmd.trim_start_matches("/thread ").trim();
-            match value.parse::<usize>() {
-                Ok(number) if number >= 1 => match switch_thread(number - 1) {
-                    Ok(index) => {
-                        let switched = lang::t("dialog.thread_switched").replacen("{}", &(index + 1).to_string(), 1);
-                        ui.notice(
-                            &lang::t("dialog.switch_thread"),
-                            &format!("{switched}\n\n{}", threads_report()),
-                        )?;
-                        return Ok(CommandResult::Main);
-                    }
-                    Err(err) => {
-                        ui.alert(&lang::t("error.cannot_switch_thread"), &format!("{err:#}"))?;
-                    }
-                },
-                _ => {
-                    ui.notice(
-                        &lang::t("dialog.command_usage"),
-                        &lang::t("command.thread_usage"),
-                    )?;
-                }
-            }
-        }
-        _ => {
-            ui.alert(
-                &lang::t("dialog.unknown_command"),
-                &format!(
-                    "{cmd}\n\n{}",
-                    lang::t("dialog.unknown_hint")
-                ),
-            )?;
-        }
-    }
-    Ok(CommandResult::Handled)
 }
 
 fn load_manifest(ui: &mut Ui, client: &HttpClient, cfg: &Config, force: bool) -> Result<VersionManifest> {
@@ -820,6 +528,24 @@ fn refresh_manifest(ui: &mut Ui, client: &HttpClient, cfg: &Config) -> Result<Ve
     load_manifest(ui, client, cfg, true)
 }
 
+/// 后台连接版本服务器，成功后交给主循环替换当前版本列表；失败只写日志。
+fn refresh_manifest_in_background(client: HttpClient, mirror: MirrorKind) {
+    std::thread::spawn(move || {
+        match manifest::fetch(&client, mirror, true) {
+            Ok((fresh, false)) => {
+                logs::info(format!(
+                    "后台刷新版本列表成功：共 {} 个版本，最新正式版 {}",
+                    fresh.versions.len(),
+                    fresh.latest.release
+                ));
+                *BACKGROUND_MANIFEST.lock().unwrap() = Some(fresh);
+            }
+            Ok((_, true)) => logs::error("后台刷新版本列表失败：网络不可用，继续使用本地缓存"),
+            Err(err) => logs::error(format!("后台刷新版本列表失败：{err:#}")),
+        }
+    });
+}
+
 fn missing_manifest(ui: &mut Ui) -> Result<()> {
     ui.alert(
         &lang::t("update.not_fetched_title"),
@@ -837,7 +563,6 @@ fn menu_loop(
     card: &[(&str, String)],
     items: &[String],
     initial: usize,
-    env: &CmdEnv,
 ) -> Result<Option<usize>> {
     let mut selected = initial.min(items.len().saturating_sub(1));
     loop {
@@ -850,13 +575,10 @@ fn menu_loop(
         ui.footer(&lang::t(hint), back)?;
         ui.flush()?;
 
-        let event = ui.wait()?;
-        if let Some(result) = maybe_command(ui, &event, env, false)? {
-            if matches!(result, CommandResult::Main | CommandResult::Quit) {
-                return Ok(None);
-            }
+        // 超时也重新绘制，让底部的错误日志提示能按时出现与消失。
+        let Some(event) = ui.poll_event(Duration::from_millis(800))? else {
             continue;
-        }
+        };
         match event {
             UiEvent::Key(key) => match key.code {
                 KeyCode::Up => selected = ui::cycle_step(selected, items.len(), -1),
@@ -882,7 +604,6 @@ fn news_menu(ui: &mut Ui, cfg: &Config, manifest: &VersionManifest) -> Result<()
         return Ok(());
     }
     let items: Vec<String> = options.iter().map(|(label, _)| label.clone()).collect();
-    let env = CmdEnv { cfg };
     let Some(index) = menu_loop(
         ui,
         "menu.news",
@@ -891,7 +612,6 @@ fn news_menu(ui: &mut Ui, cfg: &Config, manifest: &VersionManifest) -> Result<()
         &[],
         &items,
         0,
-        &env,
     )?
     else {
         return Ok(());
@@ -1173,17 +893,29 @@ fn java_label(cfg: &Config) -> String {
 
 /// 前台启动：安装与启动过程在当前线程界面展示，启动后回到界面并显示运行状态。
 /// 检查并安装启动器更新。
-fn check_update(ui: &mut Ui, client: &HttpClient, cfg: &Config) -> Result<()> {
-    let release = match update::check(client) {
-        Ok(Some(release)) => release,
-        Ok(None) => return Ok(()),
-        Err(err) => {
-            logs::info(format!("检查更新失败：{err:#}"));
-            return Ok(());
+/// 后台检查启动器更新，结果交给主循环处理。
+fn check_update_in_background(client: HttpClient) {
+    std::thread::spawn(move || match update::check(&client) {
+        Ok(Some(release)) => {
+            logs::info(format!("发现新版本 {}", release.version));
+            *PENDING_RELEASE.lock().unwrap() = Some(release);
         }
-    };
-    logs::info(format!("发现新版本 {}", release.version));
+        Ok(None) => {}
+        Err(err) => logs::info(format!("检查更新失败：{err:#}")),
+    });
+}
 
+/// 语言文件放到后台获取，界面先使用本地缓存。
+fn refresh_language_in_background(client: HttpClient, lang: Lang) {
+    std::thread::spawn(move || lang::ensure(&client, lang));
+}
+
+fn prompt_update(
+    ui: &mut Ui,
+    client: &HttpClient,
+    cfg: &Config,
+    release: update::Release,
+) -> Result<()> {
     if cfg.update_mode == UpdateMode::Ask {
         let choices = vec![
             lang::t("common.later"),
@@ -1279,37 +1011,14 @@ fn install_with_screen(
             last_draw = Some(key);
         }
         let Some(event) = ui.poll_event(Duration::from_millis(100))? else {
+            ui.tick()?;
             continue;
         };
         match event {
-            UiEvent::Key(key) => match key.code {
-                KeyCode::Esc => {
-                    progress.cancel();
-                    cancelled = true;
-                }
-                KeyCode::Char('/') => {
-                    if let Some(command) = command_mode(ui)? {
-                        match command.trim() {
-                            "/cancel" => {
-                                progress.cancel();
-                                cancelled = true;
-                            }
-                            "/quit" | "/q" | "/exit" => {
-                                progress.cancel();
-                                QUIT_REQUESTED.store(true, Ordering::SeqCst);
-                            }
-                            "/help" | "/h" | "/?" => {
-                                ui.notice(
-                                    &lang::t("dialog.downloading_commands"),
-                                    &lang::t("command.cancel_help"),
-                                )?;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                _ => {}
-            },
+            UiEvent::Key(key) if key.code == KeyCode::Esc => {
+                progress.cancel();
+                cancelled = true;
+            }
             UiEvent::Click(0) | UiEvent::Back => {
                 progress.cancel();
                 cancelled = true;
@@ -1358,8 +1067,6 @@ fn draw_install_screen(
     ui.blank()?;
     if cancelling {
         ui.dim_line(&lang::t("install.cancelling"))?;
-    } else {
-        ui.dim_line(&lang::t("hint.cancel"))?;
     }
     ui.blank()?;
     ui.menu(&[lang::t("install.cancel_download")], 0)?;
@@ -1790,20 +1497,8 @@ fn choose_version(
                     lang::t("version.scope_tab")
                 ),
             )?;
-            ui.flush()?;
+            ui.tick()?;
         };
-
-        if let Some(result) = maybe_command(
-            ui,
-            &event,
-            &CmdEnv { cfg: &*cfg },
-            false,
-        )? {
-            if matches!(result, CommandResult::Main | CommandResult::Quit) {
-                return Ok(None);
-            }
-            continue;
-        }
 
         let mut confirm = false;
         refreshed = false;
@@ -1950,19 +1645,15 @@ fn account_menu(ui: &mut Ui, client: &HttpClient, cfg: &mut Config) -> Result<()
             lang::t("account.sign_out"),
         ];
 
-        let Some(index) = ({
-            let env = CmdEnv { cfg: &*cfg };
-            menu_loop(
-                ui,
-                "menu.account",
-                "hint.menu",
-                true,
-                &rows,
-                &items,
-                selected,
-                &env,
-            )
-        })?
+        let Some(index) = menu_loop(
+            ui,
+            "menu.account",
+            "hint.menu",
+            true,
+            &rows,
+            &items,
+            selected,
+        )?
         else {
             return Ok(());
         };
@@ -2065,19 +1756,15 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
             format!("{}  {}", pad_label(&lang::t("home.language"), 13), cfg.language.label()),
         ];
 
-        let Some(index) = ({
-            let env = CmdEnv { cfg: &*cfg };
-            menu_loop(
-                ui,
-                "menu.settings",
-                "hint.settings",
-                true,
-                &[],
-                &items,
-                selected,
-                &env,
-            )
-        })?
+        let Some(index) = menu_loop(
+            ui,
+            "menu.settings",
+            "hint.settings",
+            true,
+            &[],
+            &items,
+            selected,
+        )?
         else {
             return Ok(());
         };
@@ -2313,6 +2000,7 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
                 cfg.language = Lang::ALL[choice.min(Lang::ALL.len() - 1)];
                 cfg.language_chosen = true;
                 cfg.save()?;
+                // 用户主动切换语言时同步生效，界面立即更新。
                 lang::ensure(client, cfg.language);
                 logs::info(format!("界面语言切换为：{}", cfg.language.code()));
             }
@@ -2334,7 +2022,7 @@ fn choose_language(ui: &mut Ui, client: &HttpClient, cfg: &mut Config) -> Result
     }
     cfg.language_chosen = true;
     cfg.save()?;
-    lang::ensure(client, cfg.language);
+    refresh_language_in_background(client.clone(), cfg.language);
     Ok(())
 }
 

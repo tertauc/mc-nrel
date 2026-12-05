@@ -1,6 +1,6 @@
 [package]
 name = "nrel"
-version = "0.13.1"
+version = "0.14.0"
 edition = "2024"
 
 [dependencies]
@@ -14,7 +14,8 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 unicode-width = "0.2"
 
 [target.'cfg(not(windows))'.dependencies]
-minreq = { version = "2", default-features = false, features = ["https-native"] }
+# 非 Windows 平台使用 rustls，避免依赖系统 OpenSSL 开发包。
+minreq = { version = "2", default-features = false, features = ["https-rustls"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

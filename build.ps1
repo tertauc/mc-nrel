@@ -1,4 +1,5 @@
 # Build a small release binary: cargo build + UPX packing.
+# Output: dist/nrel-win-<arch>.exe
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
@@ -19,5 +20,23 @@ if (-not $upx) {
     }
 }
 
-& $upx --lzma -9 $exe
-Write-Host ("packed: " + (Get-Item $exe).Length + " bytes")
+if ($upx) {
+    & $upx --lzma -9 $exe
+} else {
+    Write-Warning "UPX not found, skipped (cargo profile already strips symbols)."
+}
+
+$arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
+    "X64" { "x86_64" }
+    "Arm64" { "arm64" }
+    "X86" { "x86" }
+    "Arm" { "arm" }
+    default { ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture).ToString().ToLower() }
+}
+
+$name = "nrel-win-$arch.exe"
+New-Item -ItemType Directory -Force -Path dist | Out-Null
+$dest = Join-Path "dist" $name
+Copy-Item $exe $dest -Force
+$size = (Get-Item $dest).Length
+Write-Host "output: $dest ($size bytes)"
