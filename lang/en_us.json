@@ -8,7 +8,6 @@
   "menu.choose_language": "Choose language",
   "home.title": "Minecraft Launcher",
   "home.account": "Account",
-  "home.thread": "Thread",
   "home.version": "Version",
   "home.directory": "Directory",
   "home.memory": "Memory",
@@ -61,10 +60,6 @@
   "settings.first_language_hint": "Welcome! Choose the launcher language. You can change it later in Settings.",
   "common.all": "All",
   "common.local": "Local",
-  "common.idle": "Idle",
-  "common.starting": "Starting",
-  "common.running": "Running",
-  "common.exited": "Exited",
   "version.type_local": "Local file",
   "home.not_fetched": "Not fetched, please refresh",
   "home.current_version": "Current version",
@@ -74,7 +69,6 @@
   "common.unavailable": "Unavailable",
   "common.auto_select": "Automatic",
   "common.not_signed_in": "Not signed in",
-  "common.main_screen": "Main menu",
   "common.version_select": "Version selection",
   "common.refreshed": "Refreshed",
   "common.current": "Current",
@@ -209,5 +203,9 @@
   "java.required_hint": "This version requires Java {} or newer, but the selected Java is {}.\nChange it in 'Launcher settings → Java runtime'.",
   "java.select_hint": "This version requires Java {}+",
   "login.waiting": "Waiting for authorization… {}s left",
-  "install.starting": "Starting {} (Java {}, {} MB)…"
+  "install.starting": "Starting {} (Java {}, {} MB)…",
+  "settings.clear_cache_desc": "Cached version lists, language files, etc.",
+  "settings.clear_cache": "Clear launcher cache",
+  "settings.clear_cache_yes": "Clear",
+  "settings.clear_cache_hint": "Cached version lists, language files, and other data will be deleted (logs are kept) and fetched again on next launch."
 }

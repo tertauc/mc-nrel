@@ -16,9 +16,8 @@ mod update;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -178,8 +177,6 @@ fn run(ui: &mut Ui) -> Result<()> {
     }
     refresh_manifest_in_background(client.clone(), cfg.mirror);
 
-    init_threads();
-
     let mut selected = 0usize;
     loop {
         if QUIT_REQUESTED.load(Ordering::SeqCst) {
@@ -201,14 +198,7 @@ fn run(ui: &mut Ui) -> Result<()> {
             selected = 0;
         }
         let mirror_before = cfg.mirror;
-        // 线程切回时恢复到它原先停留的界面。
-        let action = match active_screen().action() {
-            Some(action) => action,
-            None => match main_menu(ui, &cfg, manifest.as_ref(), &mut selected)? {
-                Some(action) => action,
-                None => continue,
-            },
-        };
+        let action = main_menu(ui, &cfg, manifest.as_ref(), &mut selected)?;
         logs::info(format!("执行操作：{}", action.label()));
         let result = match action {
             MainAction::Launch => match &manifest {
@@ -216,53 +206,20 @@ fn run(ui: &mut Ui) -> Result<()> {
                 None => missing_manifest(ui),
             },
             MainAction::Versions => match manifest.as_mut() {
-                Some(manifest) => {
-                    let owner = ACTIVE_THREAD.load(Ordering::SeqCst);
-                    set_screen(ThreadScreen::Versions);
-                    let result = match choose_version(ui, &client, &mut cfg, manifest)? {
-                        Some(id) => {
-                            cfg.last_version = Some(id);
-                            cfg.save()?;
-                            start_game(ui, &client, &mut cfg, &*manifest)
-                        }
-                        None => Ok(()),
-                    };
-                    // 正常退出该界面才回到主界面；若是切换线程离开，保留原界面。
-                    if ACTIVE_THREAD.load(Ordering::SeqCst) == owner {
-                        set_screen_at(owner, ThreadScreen::Main);
+                Some(manifest) => match choose_version(ui, &client, &mut cfg, manifest)? {
+                    Some(id) => {
+                        cfg.last_version = Some(id);
+                        cfg.save()?;
+                        start_game(ui, &client, &mut cfg, &*manifest)
                     }
-                    result
-                }
+                    None => Ok(()),
+                },
                 None => missing_manifest(ui),
             },
-            MainAction::Account => {
-                let owner = ACTIVE_THREAD.load(Ordering::SeqCst);
-                set_screen(ThreadScreen::Account);
-                let result = account_menu(ui, &client, &mut cfg);
-                if ACTIVE_THREAD.load(Ordering::SeqCst) == owner {
-                    set_screen_at(owner, ThreadScreen::Main);
-                }
-                result
-            }
-            MainAction::Settings => {
-                let owner = ACTIVE_THREAD.load(Ordering::SeqCst);
-                set_screen(ThreadScreen::Settings);
-                let result = settings_menu(ui, &mut cfg, &client);
-                if ACTIVE_THREAD.load(Ordering::SeqCst) == owner {
-                    set_screen_at(owner, ThreadScreen::Main);
-                }
-                result
-            }
+            MainAction::Account => account_menu(ui, &client, &mut cfg),
+            MainAction::Settings => settings_menu(ui, &mut cfg, &client),
             MainAction::News => match &manifest {
-                Some(manifest) => {
-                    let owner = ACTIVE_THREAD.load(Ordering::SeqCst);
-                    set_screen(ThreadScreen::News);
-                    let result = news_menu(ui, &cfg, manifest);
-                    if ACTIVE_THREAD.load(Ordering::SeqCst) == owner {
-                        set_screen_at(owner, ThreadScreen::Main);
-                    }
-                    result
-                }
+                Some(manifest) => news_menu(ui, &cfg, manifest),
                 None => missing_manifest(ui),
             },
             MainAction::Exit => break,
@@ -328,126 +285,6 @@ static BACKGROUND_MANIFEST: Mutex<Option<VersionManifest>> = Mutex::new(None);
 /// 后台检查到的新版本，等待主循环弹出更新提示。
 static PENDING_RELEASE: Mutex<Option<update::Release>> = Mutex::new(None);
 
-/// 线程当前停留的界面，切换线程时据此恢复。
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ThreadScreen {
-    Main,
-    Versions,
-    Account,
-    Settings,
-    News,
-}
-
-impl ThreadScreen {
-    fn label(self) -> String {
-        match self {
-            Self::Main => lang::t("common.main_screen"),
-            Self::Versions => lang::t("common.version_select"),
-            Self::Account => lang::t("menu.account"),
-            Self::Settings => lang::t("menu.settings"),
-            Self::News => lang::t("menu.news"),
-        }
-    }
-
-    fn action(self) -> Option<MainAction> {
-        match self {
-            Self::Main => None,
-            Self::Versions => Some(MainAction::Versions),
-            Self::Account => Some(MainAction::Account),
-            Self::Settings => Some(MainAction::Settings),
-            Self::News => Some(MainAction::News),
-        }
-    }
-}
-
-/// 一个启动器线程：拥有独立的后台任务状态与界面位置。
-struct LauncherThread {
-    status: Arc<Mutex<String>>,
-    screen: ThreadScreen,
-    /// 保留后台任务的句柄，方便查看运行状态。
-    #[allow(dead_code)]
-    handle: Option<JoinHandle<()>>,
-}
-
-static THREADS: Mutex<Vec<LauncherThread>> = Mutex::new(Vec::new());
-static ACTIVE_THREAD: AtomicUsize = AtomicUsize::new(0);
-
-fn init_threads() {
-    let mut list = THREADS.lock().unwrap();
-    if list.is_empty() {
-        list.push(new_thread());
-    }
-    ACTIVE_THREAD.store(0, Ordering::SeqCst);
-}
-
-fn new_thread() -> LauncherThread {
-    LauncherThread {
-        status: Arc::new(Mutex::new(lang::t("common.idle"))),
-        screen: ThreadScreen::Main,
-        handle: None,
-    }
-}
-
-fn set_screen(screen: ThreadScreen) {
-    let active = ACTIVE_THREAD.load(Ordering::SeqCst);
-    if let Some(thread) = THREADS.lock().unwrap().get_mut(active) {
-        thread.screen = screen;
-    }
-}
-
-fn set_screen_at(index: usize, screen: ThreadScreen) {
-    if let Some(thread) = THREADS.lock().unwrap().get_mut(index) {
-        thread.screen = screen;
-    }
-}
-
-fn active_screen() -> ThreadScreen {
-    let active = ACTIVE_THREAD.load(Ordering::SeqCst);
-    THREADS
-        .lock()
-        .unwrap()
-        .get(active)
-        .map(|thread| thread.screen)
-        .unwrap_or(ThreadScreen::Main)
-}
-
-fn set_thread_status(status: String) {
-    let active = ACTIVE_THREAD.load(Ordering::SeqCst);
-    if let Some(thread) = THREADS.lock().unwrap().get(active) {
-        *thread.status.lock().unwrap() = status;
-    }
-}
-
-fn thread_status_arc() -> Option<Arc<Mutex<String>>> {
-    let active = ACTIVE_THREAD.load(Ordering::SeqCst);
-    THREADS
-        .lock()
-        .unwrap()
-        .get(active)
-        .map(|thread| Arc::clone(&thread.status))
-}
-
-fn thread_status(index: usize) -> String {
-    THREADS
-        .lock()
-        .unwrap()
-        .get(index)
-        .map(|thread| thread.status.lock().unwrap().clone())
-        .unwrap_or_else(|| lang::t("common.idle"))
-}
-
-fn thread_label() -> String {
-    let index = ACTIVE_THREAD.load(Ordering::SeqCst);
-    let screen = active_screen().label();
-    format!(
-        "{} {}（{}·{}）",
-        lang::t("home.thread"),
-        index + 1,
-        thread_status(index),
-        screen
-    )
-}
-
 const MAIN_HINT: &str = "hint.main";
 
 fn main_menu(
@@ -455,7 +292,7 @@ fn main_menu(
     cfg: &Config,
     manifest: Option<&VersionManifest>,
     selected: &mut usize,
-) -> Result<Option<MainAction>> {
+) -> Result<MainAction> {
     loop {
         if *selected >= MAIN_MENU.len() {
             *selected = 0;
@@ -482,10 +319,10 @@ fn main_menu(
             UiEvent::Key(key) => match key.code {
                 KeyCode::Up => *selected = ui::cycle_step(*selected, items.len(), -1),
                 KeyCode::Down => *selected = ui::cycle_step(*selected, items.len(), 1),
-                KeyCode::Enter => return Ok(Some(action_at(*selected))),
+                KeyCode::Enter => return Ok(action_at(*selected)),
                 _ => {}
             },
-            UiEvent::Click(index) => return Ok(Some(action_at(index))),
+            UiEvent::Click(index) => return Ok(action_at(index)),
             UiEvent::ScrollUp => *selected = ui::cycle_step(*selected, items.len(), -1),
             UiEvent::ScrollDown => *selected = ui::cycle_step(*selected, items.len(), 1),
             UiEvent::Back | UiEvent::Redraw => {}
@@ -827,10 +664,7 @@ fn url_encode(text: &str) -> String {
 }
 
 fn overview_rows(cfg: &Config, manifest: Option<&VersionManifest>) -> Vec<(&'static str, String)> {
-    let mut rows: Vec<(&'static str, String)> = vec![
-        ("home.account", cfg.account_label()),
-        ("home.thread", thread_label()),
-    ];
+    let mut rows: Vec<(&'static str, String)> = vec![("home.account", cfg.account_label())];
     match manifest {
         Some(manifest) => {
             let id = current_version_id(cfg, manifest);
@@ -1086,10 +920,8 @@ fn start_game(
     manifest: &VersionManifest,
 ) -> Result<()> {
     let id = current_version_id(cfg, manifest);
-    set_thread_status(format!("{}：{id}", lang::t("common.starting")));
 
     if cfg.login_mode == LoginMode::Offline && cfg.username.trim().is_empty() {
-        set_thread_status(lang::t("common.idle"));
         ui.alert(
             &lang::t("error.no_offline_name"),
             &lang::t("account.set_username_msg"),
@@ -1144,7 +976,6 @@ fn start_game(
             match choose_java(ui, cfg, required)? {
                 Some(java) => java,
                 None => {
-                    set_thread_status(lang::t("common.idle"));
                     return Ok(());
                 }
             }
@@ -1156,7 +987,6 @@ fn start_game(
             .replacen("{}", &required.to_string(), 1)
             .replacen("{}", &java.major.to_string(), 1);
         ui.alert(&lang::t("java.too_old"), &message)?;
-        set_thread_status(lang::t("common.idle"));
         return Ok(());
     }
     logs::info(format!(
@@ -1167,7 +997,6 @@ fn start_game(
     ));
 
     let Some(session) = ensure_session(ui, client, cfg)? else {
-        set_thread_status(lang::t("common.idle"));
         return Ok(());
     };
 
@@ -1215,21 +1044,12 @@ fn start_game(
 
     let pid = child.id();
     logs::info(format!("游戏进程已启动，PID {pid}"));
-    set_thread_status(format!("{}：{}（PID {pid}）", lang::t("common.running"), version.id));
-    // 在后台等待进程退出，让线程状态能及时恢复为空闲。
-    if let Some(status) = thread_status_arc() {
-        std::thread::spawn(move || {
-            if let Ok(code) = child.wait() {
-                logs::info(format!("游戏进程退出：{code}"));
-                *status.lock().unwrap() = format!(
-                    "{}（{} {}）",
-                    lang::t("common.idle"),
-                    code,
-                    lang::t("common.exited")
-                );
-            }
-        });
-    }
+    // 在后台回收进程并记录退出码。
+    std::thread::spawn(move || {
+        if let Ok(code) = child.wait() {
+            logs::info(format!("游戏进程退出：{code}"));
+        }
+    });
     logs::info(format!("游戏已在后台启动（PID {pid}），回到主界面"));
     Ok(())
 }
@@ -1760,6 +1580,11 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
                 if cfg.github_accel { lang::t("common.on") } else { lang::t("common.off") }
             ),
             format!("{}  {}", pad_label(&lang::t("home.language"), 13), cfg.language.label()),
+            format!(
+                "{}  {}",
+                pad_label(&lang::t("settings.clear_cache"), 13),
+                lang::t("settings.clear_cache_desc")
+            ),
         ];
 
         let Some(index) = menu_loop(
@@ -2010,9 +1835,65 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
                 lang::ensure(client, cfg.language);
                 logs::info(format!("界面语言切换为：{}", cfg.language.code()));
             }
+            12 => {
+                let choices = vec![lang::t("dialog.cancel"), lang::t("settings.clear_cache_yes")];
+                let Some(choice) = ui.pick(
+                    &lang::t("settings.clear_cache"),
+                    &lang::t("settings.clear_cache_hint"),
+                    &choices,
+                    0,
+                )?
+                else {
+                    continue;
+                };
+                if choice != 1 {
+                    continue;
+                }
+                match clear_cache() {
+                    Ok(()) => {
+                        logs::info("启动器缓存已清理");
+                        refresh_language_in_background(client.clone(), cfg.language);
+                        refresh_manifest_in_background(client.clone(), cfg.mirror);
+                        ui.alert(
+                            &lang::t("settings.clear_cache"),
+                            &lang::t("settings.clear_cache_done"),
+                        )?;
+                    }
+                    Err(err) => {
+                        ui.alert(&lang::t("settings.clear_cache"), &format!("{err:#}"))?;
+                    }
+                }
+            }
             _ => {}
         }
     }
+}
+
+/// 删除启动器缓存，保留日志目录。
+fn clear_cache() -> Result<()> {
+    let dir = config::cache_dir();
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => {
+            return Err(err).with_context(|| format!("无法读取缓存目录 {}", dir.display()));
+        }
+    };
+    for entry in entries {
+        let entry = entry.with_context(|| format!("无法读取缓存目录 {}", dir.display()))?;
+        if entry.file_name().to_string_lossy() == "logs" {
+            continue;
+        }
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(&path)
+                .with_context(|| format!("无法删除 {}", path.display()))?;
+        } else {
+            std::fs::remove_file(&path)
+                .with_context(|| format!("无法删除 {}", path.display()))?;
+        }
+    }
+    Ok(())
 }
 
 /// 首次启动时的语言选择，选择结果写入配置。

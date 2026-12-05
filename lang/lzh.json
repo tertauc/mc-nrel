@@ -8,7 +8,6 @@
   "menu.choose_language": "擇語",
   "home.title": "Minecraft 啟器",
   "home.account": "戶",
-  "home.thread": "緒",
   "home.version": "版",
   "home.directory": "錄",
   "home.memory": "貯",
@@ -61,10 +60,6 @@
   "settings.first_language_hint": "初啟，請擇啟器之語；後可於設中改之。",
   "common.all": "全",
   "common.local": "本",
-  "common.idle": "閒",
-  "common.starting": "啟中",
-  "common.running": "行中",
-  "common.exited": "已退",
   "version.type_local": "本地之檔",
   "home.not_fetched": "未得，請新之",
   "home.current_version": "今本",
@@ -74,7 +69,6 @@
   "common.unavailable": "不可用",
   "common.auto_select": "自擇",
   "common.not_signed_in": "未登",
-  "common.main_screen": "主面",
   "common.version_select": "擇版",
   "common.refreshed": "已新",
   "common.current": "今",
@@ -209,5 +203,9 @@
   "java.required_hint": "此本須 Java {} 以上，而所擇 Java 為 {}。\n請於「啟器之設 → Java 之衢」易之。",
   "java.select_hint": "此本須 Java {}+",
   "login.waiting": "待授畢… 餘 {} 秒",
-  "install.starting": "方啟 {}（Java {}，{} MB）…"
+  "install.starting": "方啟 {}（Java {}，{} MB）…",
+  "settings.clear_cache_desc": "刪版本錄、語文之屬所貯",
+  "settings.clear_cache": "清理啟動器之貯",
+  "settings.clear_cache_yes": "清理",
+  "settings.clear_cache_hint": "將刪版本錄、語文之屬所貯（誌存焉），再啟則復取。"
 }

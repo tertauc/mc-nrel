@@ -8,7 +8,6 @@
   "menu.choose_language": "选择语言 / Choose language",
   "home.title": "Minecraft 启动器",
   "home.account": "账户",
-  "home.thread": "线程",
   "home.version": "版本",
   "home.directory": "目录",
   "home.memory": "内存",
@@ -61,10 +60,6 @@
   "settings.first_language_hint": "首次启动，请选择启动器界面语言；之后可在设置中修改。",
   "common.all": "全部",
   "common.local": "本地",
-  "common.idle": "空闲",
-  "common.starting": "启动中",
-  "common.running": "运行中",
-  "common.exited": "已退出",
   "version.type_local": "本地文件",
   "home.not_fetched": "未获取，请刷新",
   "home.current_version": "当前版本",
@@ -74,7 +69,6 @@
   "common.unavailable": "不可用",
   "common.auto_select": "自动选择",
   "common.not_signed_in": "未登录",
-  "common.main_screen": "主界面",
   "common.version_select": "版本选择",
   "common.refreshed": "已刷新",
   "common.current": "当前",
@@ -209,5 +203,9 @@
   "java.required_hint": "该版本需要 Java {} 或更高，而所选 Java 为 {}。\n请在“启动器设置 → Java 运行环境”中更换。",
   "java.select_hint": "该版本需要 Java {}+",
   "login.waiting": "等待授权完成… 剩余 {} 秒",
-  "install.starting": "正在启动 {}（Java {}，{} MB）…"
+  "install.starting": "正在启动 {}（Java {}，{} MB）…",
+  "settings.clear_cache_desc": "删除版本列表、语言文件等缓存",
+  "settings.clear_cache": "清理启动器缓存",
+  "settings.clear_cache_yes": "清理",
+  "settings.clear_cache_hint": "将删除版本列表、语言文件等缓存（日志保留），下次启动会重新获取。"
 }
