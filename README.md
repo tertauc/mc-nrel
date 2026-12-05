@@ -1,51 +1,94 @@
 # NREL
 
-NREL 是一个在终端里运行的 Minecraft 启动器，全屏文本界面，支持键盘和鼠标。和 PCL 这类启动器相比，主要区别是 TUI、命令栏和多线程界面。
+NREL 是一个在终端里运行的 Minecraft 启动器，全屏文本界面，支持键盘和鼠标。
 
-## 特有行为
+## 功能
 
-- 任意界面按 `/` 打开命令栏，常用操作都能用命令完成
-- 可以开多个启动器线程，各自停在不同的界面；比如一边下载安装，一边去设置或账户界面
-- 主界面按 `Esc` 不会退出，要退出得选「退出」或输入 `/quit`
-- 版本选择界面：`F5` 刷新，`Tab` 在「全部 / 已安装 / 本地」之间切换，点某个版本直接启动
-- 第一次启动游戏时，会自动把游戏语言设为简体中文并关闭无障碍引导
-- 微软登录会把设备码复制到剪贴板，登录状态会保存
+- **多语言**：简体中文、繁體中文、文言、English。首次启动选择语言，之后可在设置中切换；简体中文内置，其余语言从仓库的 `lang/` 目录获取。界面语言同时决定游戏内语言和 Wiki 跳转站点。
+- **版本管理**：版本列表优先读本地缓存，启动器打开后立即可用，后台再静默刷新；支持「全部 / 已安装 / 本地」筛选。除官方版本外，还会合并未列出版本（UVMC 特供）。
+- **账户**：离线登录与微软登录。微软登录使用设备码，登录状态会保存。
+- **下载安装**：可选官方源或 BMCLAPI 镜像，进度条平滑显示，支持取消。
+- **最新版本内容**：自动从版本列表取最新正式版，可直接打开对应的官网日志或 Minecraft Wiki（按界面语言切换站点）。
+- **后台任务**：版本列表、语言文件、更新检查、GitHub 加速都不会阻塞界面启动。
+- **更新检查**：后台检查新版本，按设置自动安装或询问；安装后自动重启启动器。
+- **GitHub 加速**：开启后通过 hosts 加速 GitHub 访问，需要管理员 / root 权限。
+- **游戏独立进程**：关闭启动器后游戏继续运行。
+- **日志**：记录在 `.nrel-cache/logs/`，包含启动、下载、后台任务与异常退出；错误级日志会以 `[ERROR] 内容` 的形式在界面底部显示 3 秒。
+
+## 操作
+
+- 主界面按 `Esc` 不会退出，退出请选「退出」。
+- 版本选择界面：`F5` 刷新，`Tab` 切换筛选，点击版本直接启动。
+- 设置中可调整内存、Java 路径、下载源、版本隔离、更新模式、界面语言等。
+- 版本隔离默认开启：每个版本使用 `versions/<版本ID>` 作为独立游戏目录，存档、模组、配置互不影响；关闭后共用 `.minecraft`。
 
 ## 运行
 
-需要自己装 Java。启动器会找 `JAVA_HOME`、`PATH` 和常见安装目录，找不到就在设置里手动选 `java.exe`。
+需要自行安装 Java。启动器会依次查找 `JAVA_HOME`、`PATH` 和常见安装目录，找不到时可在设置中手动选择 Java 可执行文件。
 
-从源码构建：
+## 构建
 
+需要 Rust 1.88 或更高版本（项目使用 edition 2024）。
+
+### Windows
+
+```powershell
+.\build.ps1
 ```
-cargo build --release
+
+脚本会编译、用 UPX 压缩，并输出 `dist\nrel-win-<arch>.exe`。
+
+### Linux
+
+先安装 Rust 1.88+（建议用 rustup，发行版自带的通常过旧）：
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
 ```
 
-产物在 `target\release\nrel.exe`。
+再按发行版安装编译工具、OpenSSL 开发包和 UPX：
 
-## 命令
+```bash
+# Debian / Ubuntu
+sudo apt install -y build-essential pkg-config libssl-dev upx-ucl
 
-任意界面按 `/` 唤起命令栏，`Enter` 执行，`Esc` 取消；把 `/` 删掉会自动回到正常操作。
+# Fedora / RHEL
+sudo dnf install -y gcc make pkgconf-pkg-config openssl-devel upx
 
-| 命令 | 别名 | 说明 |
-| --- | --- | --- |
-| `/help` | `/h` `/?` | 显示命令帮助 |
-| `/quit` | `/q` `/exit` | 退出启动器 |
-| `/main` | | 返回主界面 |
-| `/launch` | `/l` | 启动当前版本 |
-| `/versions` | `/v` | 打开版本选择 |
-| `/account` | `/a` | 打开账户管理 |
-| `/settings` | `/s` | 打开启动器设置 |
-| `/refresh` | `/r` | 刷新版本列表 |
-| `/thread` | `/t` `/th` | 查看所有启动器线程 |
-| `/thread new` | `/t new` | 新建线程并切换过去 |
-| `/thread N` | `/t N` | 切换到第 N 个线程 |
-| `/thread del N` | `/t del N` | 删除空闲线程 |
-| `/version` | | 查看启动器版本与目录 |
-| `/dir` | | 查看游戏目录 |
+# Arch Linux
+sudo pacman -S --needed base-devel pkgconf openssl upx
 
-## 设置与目录
+# openSUSE
+sudo zypper install -y gcc make pkg-config libopenssl-devel upx
+```
 
-版本隔离默认开启。开启后每个版本用 `versions\<版本ID>` 作为独立游戏目录，存档、模组、配置互不影响；关掉则共用 `.minecraft`。
+然后构建：
 
-配置在 `config.json`，游戏目录是 `.minecraft`，缓存和启动器日志在 `.nrel-cache`，日志文件为 `.nrel-cache\logs\YYYYMMDD-hh-mm-ss.log`。
+```bash
+./build.sh
+```
+
+输出 `dist/nrel-linux-<arch>`。运行需要系统的 OpenSSL（Debian/Ubuntu 为 `libssl3`），常见发行版默认已安装。
+
+### 产物命名
+
+按编译平台和 CPU 架构命名：
+
+| 平台 | 文件名 |
+| --- | --- |
+| Windows x86_64 | `nrel-win-x86_64.exe` |
+| Windows ARM64 | `nrel-win-arm64.exe` |
+| Linux x86_64 | `nrel-linux-x86_64` |
+| Linux ARM64 | `nrel-linux-arm64` |
+| macOS x86_64 | `nrel-macos-x86_64` |
+| macOS ARM64 | `nrel-macos-arm64` |
+
+目前主要支持 Windows 与 Linux；macOS 的构建脚本与命名已就绪，但未经过实际测试。
+
+## 目录
+
+- `config.json`：启动器配置
+- `.minecraft`：游戏目录（默认）
+- `.nrel-cache`：版本列表、语言文件、日志等缓存
+- `.nrel-cache/logs/YYYYMMDD-hh-mm-ss.log`：每次启动一份日志
