@@ -97,7 +97,13 @@ fn main() {
     if let Ok(current) = std::env::current_exe()
         && let Some(dir) = current.parent()
     {
+        // 兼容旧版本的临时文件命名。
         let _ = std::fs::remove_file(dir.join("nrel-old.exe"));
+        let _ = std::fs::remove_file(dir.join("nrel-new.exe"));
+        // 清理当前平台更新时留下的临时文件。
+        let name = update::asset_name();
+        let _ = std::fs::remove_file(dir.join(format!("{name}.old")));
+        let _ = std::fs::remove_file(dir.join(format!("{name}.new")));
     }
     hosts::install_console_handler();
     logs::install_panic_hook();
