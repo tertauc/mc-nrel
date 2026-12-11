@@ -19,6 +19,9 @@ static ALL: AtomicBool = AtomicBool::new(false);
 /// 最近一条错误日志及其发生时间，供界面底部短暂展示。
 static LATEST_ERROR: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 
+/// 最多保留的日志文件数量，超出后删除最旧的记录。
+const MAX_LOG_FILES: usize = 20;
+
 /// 创建本次运行的日志文件，文件名为 `YYYYMMdd-hh-mm-ss.log`，存放于 `.nrel-cache/logs`。
 ///
 /// Windows 文件名不允许出现冒号，因此时间部分用短横线分隔。
@@ -49,7 +52,36 @@ pub fn init(level: LogLevel) -> Result<PathBuf> {
         env!("CARGO_PKG_VERSION"),
         level.label()
     ));
+    info(format!(
+        "平台：{} {}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    ));
+    if let Ok(exe) = std::env::current_exe() {
+        info(format!("可执行文件：{}", exe.display()));
+    }
+    prune(&dir, &path);
     Ok(path)
+}
+
+/// 删除超出保留数量的旧日志，当前日志始终保留。
+fn prune(dir: &std::path::Path, current: &std::path::Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path != current && path.extension().is_some_and(|ext| ext == "log")
+        })
+        .collect();
+    // 文件名以日期时间开头，按名称排序即为从旧到新。
+    files.sort();
+    let excess = files.len().saturating_sub(MAX_LOG_FILES.saturating_sub(1));
+    for path in files.into_iter().take(excess) {
+        let _ = fs::remove_file(path);
+    }
 }
 
 pub fn set_level(level: LogLevel) {

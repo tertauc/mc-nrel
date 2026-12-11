@@ -1,6 +1,6 @@
 [package]
 name = "nrel"
-version = "0.14.2"
+version = "0.15.0"
 edition = "2024"
 
 [dependencies]
@@ -21,6 +21,7 @@ minreq = { version = "2", default-features = false, features = ["https-native"] 
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Networking_WinHttp",
+    "Win32_System_Com",
     "Win32_System_Console",
     "Win32_System_SystemInformation",
     "Win32_UI_Shell",

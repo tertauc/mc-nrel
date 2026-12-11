@@ -54,6 +54,8 @@ pub struct Ui {
     gap_start: Option<u16>,
     /// 当前帧底部是否显示“返回”按钮，供错误日志过期后恢复。
     footer_state: Option<bool>,
+    /// 系统任务栏进度。
+    taskbar: crate::taskbar::Taskbar,
 }
 
 impl Ui {
@@ -78,6 +80,7 @@ impl Ui {
             hover_back: false,
             gap_start: None,
             footer_state: None,
+            taskbar: crate::taskbar::Taskbar::new(),
         })
     }
 
@@ -91,6 +94,16 @@ impl Ui {
 
     pub fn row(&self) -> u16 {
         self.row
+    }
+
+    /// 在系统任务栏显示整体进度，`ratio` 取值 0.0–1.0。
+    pub fn taskbar_progress(&self, ratio: f64) {
+        self.taskbar.set(ratio);
+    }
+
+    /// 清除系统任务栏进度。
+    pub fn taskbar_clear(&self) {
+        self.taskbar.clear();
     }
 
     pub fn begin(&mut self) -> Result<()> {

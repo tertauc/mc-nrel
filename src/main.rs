@@ -10,6 +10,7 @@ mod logs;
 mod manifest;
 mod mirror;
 mod net;
+mod taskbar;
 mod trash;
 mod ui;
 mod update;
@@ -111,6 +112,10 @@ fn main() {
             let result = run(&mut ui);
             drop(ui);
             hosts::restore();
+            match &result {
+                Ok(()) => logs::info("==== NREL 退出 ===="),
+                Err(err) => logs::error(format!("启动器异常退出：{err:#}")),
+            }
             if let Err(err) = result {
                 eprintln!("启动器异常退出：{err:#}");
             }
@@ -142,10 +147,27 @@ fn run(ui: &mut Ui) -> Result<()> {
         cfg.isolation_label()
     ));
 
-    // 语言文件、GitHub 加速、更新检查全部放到后台，先用本地缓存进入界面。
+    // 语言文件放到后台获取，界面先使用本地缓存。
     refresh_language_in_background(client.clone(), cfg.language);
     if !cfg.language_chosen {
         choose_language(ui, &client, &mut cfg)?;
+    }
+
+    // 打开启动器后先检查更新，再进入主界面。
+    if update::should_check(cfg.update_mode) {
+        ui.begin_work(lang::t("update.checking"), "")?;
+        ui.flush()?;
+        match update::check(&client) {
+            Ok(Some(release)) => {
+                logs::info(format!("发现新版本 {}", release.version));
+                prompt_update(ui, &client, &cfg, release)?;
+                if RELAUNCH.load(Ordering::SeqCst) {
+                    return Ok(());
+                }
+            }
+            Ok(None) => {}
+            Err(err) => logs::info(format!("检查更新失败：{err:#}")),
+        }
     }
 
     if cfg.github_accel {
@@ -158,10 +180,6 @@ fn run(ui: &mut Ui) -> Result<()> {
     } else {
         // 关闭加速时顺带清理上次可能残留的条目。
         hosts::restore();
-    }
-
-    if update::should_check(cfg.update_mode) {
-        check_update_in_background(client.clone());
     }
 
     // 先用本地缓存立即显示版本列表，联网刷新放到后台。
@@ -181,15 +199,6 @@ fn run(ui: &mut Ui) -> Result<()> {
     loop {
         if QUIT_REQUESTED.load(Ordering::SeqCst) {
             break;
-        }
-        // 后台检查到新版本时，回到主循环再弹出提示或自动更新。
-        if let Some(release) = PENDING_RELEASE.lock().unwrap().take()
-            && cfg.update_mode != UpdateMode::Off
-        {
-            prompt_update(ui, &client, &cfg, release)?;
-            if RELAUNCH.load(Ordering::SeqCst) {
-                break;
-            }
         }
         if let Some(fresh) = BACKGROUND_MANIFEST.lock().unwrap().take() {
             manifest = Some(fresh);
@@ -282,8 +291,6 @@ static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 static RELAUNCH: AtomicBool = AtomicBool::new(false);
 /// 后台刷新成功后待主循环取走的最新版本列表。
 static BACKGROUND_MANIFEST: Mutex<Option<VersionManifest>> = Mutex::new(None);
-/// 后台检查到的新版本，等待主循环弹出更新提示。
-static PENDING_RELEASE: Mutex<Option<update::Release>> = Mutex::new(None);
 
 const MAIN_HINT: &str = "hint.main";
 
@@ -479,6 +486,27 @@ fn news_menu(ui: &mut Ui, cfg: &Config, manifest: &VersionManifest) -> Result<()
         sources[source]
     ));
     Ok(())
+}
+
+/// 版本选择页“快捷启动”的目标：最新正式版，以及正式版之后才出现的新预览版。
+///
+/// 例如已发布 26.4 且没有更新的快照时只提供 26.4；
+/// 出现 27.1-snapshot-1 后，才会多出一个快照目标。
+fn quick_targets(manifest: &VersionManifest) -> (String, Option<String>) {
+    if manifest.latest.release.is_empty() {
+        return (manifest.latest.snapshot.clone(), None);
+    }
+    let snapshot = manifest
+        .versions
+        .iter()
+        .filter(|entry| entry.kind == "snapshot")
+        .max_by(|a, b| a.release_time.cmp(&b.release_time))
+        .map(|entry| entry.id.clone())
+        .filter(|id| {
+            let base = preview_base(id);
+            base != manifest.latest.release && !manifest.contains(base)
+        });
+    (manifest.latest.release.clone(), snapshot)
 }
 
 /// 根据版本列表决定最新版内容页展示哪些入口。
@@ -731,20 +759,6 @@ fn java_label(cfg: &Config) -> String {
     }
 }
 
-/// 前台启动：安装与启动过程在当前线程界面展示，启动后回到界面并显示运行状态。
-/// 检查并安装启动器更新。
-/// 后台检查启动器更新，结果交给主循环处理。
-fn check_update_in_background(client: HttpClient) {
-    std::thread::spawn(move || match update::check(&client) {
-        Ok(Some(release)) => {
-            logs::info(format!("发现新版本 {}", release.version));
-            *PENDING_RELEASE.lock().unwrap() = Some(release);
-        }
-        Ok(None) => {}
-        Err(err) => logs::info(format!("检查更新失败：{err:#}")),
-    });
-}
-
 /// 语言文件放到后台获取，界面先使用本地缓存。
 fn refresh_language_in_background(client: HttpClient, lang: Lang) {
     std::thread::spawn(move || lang::ensure(&client, lang));
@@ -866,6 +880,7 @@ fn install_with_screen(
             _ => {}
         }
     };
+    ui.taskbar_clear();
     net::end_shared();
 
     if cancelled && !installed_before {
@@ -891,6 +906,8 @@ fn draw_install_screen(
 
     let width = (ui.width() as usize).saturating_sub(16).clamp(16, 44);
     let ratio = ratio.clamp(0.0, 1.0);
+    // 同步到系统任务栏进度。
+    ui.taskbar_progress(ratio);
     let percent = ratio * 100.0;
     let filled = ((ratio * width as f64) as usize).min(width);
 
@@ -1230,27 +1247,29 @@ fn choose_version(
             &lang::t("common.version_select"),
             &lang::t("hint.versions"),
         )?;
-        ui.card(
-            &lang::t("menu.quick_launch"),
-            &[
+        // 与“Minecraft 最新版内容”一致：只有出现正式版之后的新预览版时才展示快照行。
+        let (release, snapshot) = quick_targets(manifest);
+        let mut quick_rows = vec![(
+            if manifest.latest.release.is_empty() {
+                "version.latest_snapshot"
+            } else {
+                "menu.latest_release"
+            },
+            release,
+        )];
+        if let Some(snapshot) = snapshot {
+            quick_rows.push(("menu.latest_snapshot", snapshot));
+        }
+        let quick_rows: Vec<(&str, String)> = quick_rows
+            .into_iter()
+            .map(|(label, id)| {
                 (
-                    "menu.latest_release",
-                    format!(
-                        "{}  ·  {}",
-                        manifest.latest.release,
-                        lang::t("version.one_click")
-                    ),
-                ),
-                (
-                    "menu.latest_snapshot",
-                    format!(
-                        "{}  ·  {}",
-                        manifest.latest.snapshot,
-                        lang::t("version.one_click")
-                    ),
-                ),
-            ],
-        )?;
+                    label,
+                    format!("{}  ·  {}", id, lang::t("version.one_click")),
+                )
+            })
+            .collect();
+        ui.card(&lang::t("menu.quick_launch"), &quick_rows)?;
         ui.blank()?;
         let filter_row = ui.row();
         ui.line(&format!(
@@ -1339,8 +1358,12 @@ fn choose_version(
             UiEvent::Redraw => {}
             UiEvent::Key(key) => match key.code {
                 KeyCode::Esc => return Ok(None),
-                KeyCode::F(1) => return Ok(Some(manifest.latest.release.clone())),
-                KeyCode::F(2) => return Ok(Some(manifest.latest.snapshot.clone())),
+                KeyCode::F(1) => return Ok(Some(quick_targets(manifest).0)),
+                KeyCode::F(2) => {
+                    if let Some(id) = quick_targets(manifest).1 {
+                        return Ok(Some(id));
+                    }
+                }
                 KeyCode::F(5) => {
                     match refresh_manifest(ui, client, cfg) {
                         Ok(fresh) => {
