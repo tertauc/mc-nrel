@@ -204,5 +204,6 @@
   "settings.clear_cache_hint": "將刪版本錄、語文之屬所貯（誌存焉），再啟則復取。",
   "update.checking": "方察更新…",
   "menu.latest_snapshot": "[F2] 新快照",
-  "settings.clear_cache_done": "貯已清，語文與版本錄將復取。"
+  "settings.clear_cache_done": "貯已清，語文與版本錄將復取。",
+  "error.admin_required_unix": "今非掌機之權，請以 sudo 行啟動器而後啟。"
 }

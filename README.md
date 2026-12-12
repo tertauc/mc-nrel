@@ -28,15 +28,56 @@ NREL 是一个在终端里运行的 Minecraft 启动器，全屏文本界面，�
 
 ## 构建
 
-需要 Rust 1.88 或更高版本（项目使用 edition 2024）。
+需要 Rust 1.88 或更高版本（项目使用 edition 2024）。每个平台一个脚本，产物统一放到 `dist/`：
+
+| 平台 | 脚本 | 产物 |
+| --- | --- | --- |
+| Windows | `build-win.ps1` | `nrel-win-<arch>.exe` |
+| Linux | `build-linux.sh` | `nrel-linux-<arch>` |
+| macOS（Intel） | `build-mac.sh` | `nrel-macos-x86_64` |
 
 ### Windows
 
 ```powershell
-.\build.ps1
+.\build-win.ps1
 ```
 
-脚本会编译、用 UPX 压缩，并输出 `dist\nrel-win-<arch>.exe`。
+脚本会在系统中缺少 UPX 时自动下载，编译、压缩后输出到 `dist\`。
+
+### macOS（Intel）
+
+先安装 Xcode Command Line Tools：
+
+```bash
+xcode-select --install
+```
+
+再安装 Rust 与可选的 UPX：
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+brew install upx
+```
+
+然后构建：
+
+```bash
+chmod +x build-mac.sh
+./build-mac.sh
+```
+
+输出 `dist/nrel-macos-x86_64`。脚本固定使用 `x86_64-apple-darwin` 目标，在 Apple Silicon 机器上构建出来的同样是 Intel 版本，运行需要 Rosetta 2。
+
+macOS 使用系统自带的 Security.framework 处理 TLS，不需要额外安装 OpenSSL。
+
+如需 Apple Silicon 原生版本，可手动构建：
+
+```bash
+rustup target add aarch64-apple-darwin
+cargo build --release --target aarch64-apple-darwin
+cp target/aarch64-apple-darwin/release/nrel dist/nrel-macos-arm64
+```
 
 ### Linux
 
@@ -66,7 +107,8 @@ sudo zypper install -y gcc make pkg-config libopenssl-devel upx
 然后构建：
 
 ```bash
-./build.sh
+chmod +x build-linux.sh
+./build-linux.sh
 ```
 
 输出 `dist/nrel-linux-<arch>`。运行需要系统的 OpenSSL（Debian/Ubuntu 为 `libssl3`），常见发行版默认已安装。
@@ -84,11 +126,17 @@ sudo zypper install -y gcc make pkg-config libopenssl-devel upx
 | macOS x86_64 | `nrel-macos-x86_64` |
 | macOS ARM64 | `nrel-macos-arm64` |
 
-目前主要支持 Windows 与 Linux；macOS 的构建脚本与命名已就绪，但未经过实际测试。
+### 各平台差异
+
+- Windows：GitHub 加速需要管理员身份运行；游戏窗口使用 `CREATE_NO_WINDOW`，不占用终端。
+- Linux / macOS：GitHub 加速需要 `sudo` 运行；游戏会放入独立进程组，关闭终端后仍继续运行。
+- macOS：配置、缓存和日志位于 `~/Library/Application Support/NREL`，游戏目录默认使用 `~/Library/Application Support/minecraft`，与官方启动器一致；Java 会额外查找 `/usr/libexec/java_home`、Homebrew 和 `/Library/Java/JavaVirtualMachines`。
 
 ## 目录
 
 - `config.json`：启动器配置
-- `.minecraft`：游戏目录（默认）
+- `.minecraft`：游戏目录（默认；macOS 为 `~/Library/Application Support/minecraft`）
 - `.nrel-cache`：版本列表、语言文件、日志等缓存
-- `.nrel-cache/logs/YYYYMMDD-hh-mm-ss.log`：每次启动一份日志
+- `.nrel-cache/logs/YYYYMMDD-hh-mm-ss.log`：每次启动一份日志，最多保留 20 份
+
+以上相对路径均相对于启动器的工作目录；macOS 上固定为 `~/Library/Application Support/NREL`。

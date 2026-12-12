@@ -1816,10 +1816,12 @@ fn settings_menu(ui: &mut Ui, cfg: &mut Config, client: &HttpClient) -> Result<(
                     continue;
                 };
                 if choice == 1 && !hosts::is_admin() {
-                    ui.alert(
-                        &lang::t("error.cannot_enable_accel"),
-                        &lang::t("error.admin_required"),
-                    )?;
+                    let hint = if cfg!(windows) {
+                        lang::t("error.admin_required")
+                    } else {
+                        lang::t("error.admin_required_unix")
+                    };
+                    ui.alert(&lang::t("error.cannot_enable_accel"), &hint)?;
                     continue;
                 }
                 cfg.github_accel = choice == 1;

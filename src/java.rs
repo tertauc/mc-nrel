@@ -73,6 +73,27 @@ fn scan_all() -> Vec<JavaInfo> {
     }
     #[cfg(target_os = "macos")]
     {
+        // 系统自带的 java_home 能找到已注册到 LaunchServices 的 JDK。
+        if let Ok(output) = Command::new("/usr/libexec/java_home").output()
+            && output.status.success()
+        {
+            let home = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !home.is_empty() {
+                push(PathBuf::from(home).join("bin").join(java_exe()));
+            }
+        }
+        // Homebrew 的 JDK（Apple Silicon 与 Intel 前缀）。
+        for prefix in ["/opt/homebrew/opt", "/usr/local/opt"] {
+            for name in [
+                "openjdk",
+                "openjdk@21",
+                "openjdk@17",
+                "openjdk@11",
+                "openjdk@8",
+            ] {
+                bases.push(PathBuf::from(prefix).join(name));
+            }
+        }
         bases.push(PathBuf::from("/Library/Java/JavaVirtualMachines"));
         if let Some(home) = env::var_os("HOME") {
             bases.push(PathBuf::from(home).join("Library/Java/JavaVirtualMachines"));

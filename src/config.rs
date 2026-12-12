@@ -149,7 +149,11 @@ impl Config {
 
     pub fn save(&self) -> Result<()> {
         let text = serde_json::to_string_pretty(self)?;
-        fs::write(Self::path(), text).with_context(|| "无法保存启动器配置")?;
+        let path = Self::path();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).with_context(|| "无法创建启动器配置目录")?;
+        }
+        fs::write(path, text).with_context(|| "无法保存启动器配置")?;
         Ok(())
     }
 
@@ -211,6 +215,13 @@ impl Config {
 
 /// 启动器工作目录：当前命令行所在目录。
 pub fn work_dir() -> PathBuf {
+    // macOS 从 Finder 启动时工作目录是 "/"，改用用户的应用支持目录。
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = env::var_os("HOME") {
+            return PathBuf::from(home).join("Library/Application Support/NREL");
+        }
+    }
     env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
@@ -219,6 +230,13 @@ pub fn cache_dir() -> PathBuf {
 }
 
 fn default_game_dir() -> PathBuf {
+    // macOS 使用与官方启动器一致的目录。
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = env::var_os("HOME") {
+            return PathBuf::from(home).join("Library/Application Support/minecraft");
+        }
+    }
     work_dir().join(".minecraft")
 }
 

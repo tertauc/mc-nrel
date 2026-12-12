@@ -204,5 +204,6 @@
   "settings.clear_cache_hint": "Cached version lists, language files, and other data will be deleted (logs are kept) and fetched again on next launch.",
   "update.checking": "Checking for updates…",
   "menu.latest_snapshot": "[F2] Latest snapshot",
-  "settings.clear_cache_done": "Cache cleared. Language files and the version list will be fetched again."
+  "settings.clear_cache_done": "Cache cleared. Language files and the version list will be fetched again.",
+  "error.admin_required_unix": "Root privileges are required. Run the launcher with sudo and try again."
 }

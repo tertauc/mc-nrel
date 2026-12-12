@@ -204,5 +204,6 @@
   "settings.clear_cache_hint": "將刪除版本清單、語言檔等快取（日誌保留），下次啟動會重新取得。",
   "update.checking": "正在檢查更新…",
   "menu.latest_snapshot": "[F2] 最新快照",
-  "settings.clear_cache_done": "快取已清理，語言檔與版本清單會重新取得。"
+  "settings.clear_cache_done": "快取已清理，語言檔與版本清單會重新取得。",
+  "error.admin_required_unix": "目前不是 root 權限，請用 sudo 執行啟動器後再開啟。"
 }

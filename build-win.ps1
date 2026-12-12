@@ -1,5 +1,5 @@
-# Build a small release binary: cargo build + UPX packing.
-# Output: dist/nrel-win-<arch>.exe
+# Windows 构建：cargo build + UPX 压缩。
+# 输出：dist\nrel-win-<arch>.exe
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 

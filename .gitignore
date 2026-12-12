@@ -29,6 +29,19 @@
 Thumbs.db
 desktop.ini
 
+# macOS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+.fseventsd
+.AppleDouble
+.LSOverride
+Icon?
+__MACOSX/
+
+
 # 临时文件与备份
 *.bak
 *.tmp

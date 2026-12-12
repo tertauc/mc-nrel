@@ -196,6 +196,11 @@ pub fn build_command(
         jvm_args.push("-cp".to_string());
         jvm_args.push(classpath.clone());
     }
+    // macOS 上 LWJGL/GLFW 要求主线程运行，官方启动器同样会补上这个参数。
+    #[cfg(target_os = "macos")]
+    if !jvm_args.iter().any(|arg| arg == "-XstartOnFirstThread") {
+        jvm_args.push("-XstartOnFirstThread".to_string());
+    }
 
     if let Some(logging) = version.logging.as_ref().and_then(|l| l.client.as_ref()) {
         let log_path = assets_root.join("log_configs").join(&logging.file.id);
@@ -253,6 +258,12 @@ pub fn build_command(
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
+    }
+    // 非 Windows 平台把游戏放进独立进程组，关闭终端或启动器时不会被一起结束。
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
     }
 
     Ok(command)

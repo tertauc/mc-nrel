@@ -204,5 +204,6 @@
   "settings.clear_cache_hint": "将删除版本列表、语言文件等缓存（日志保留），下次启动会重新获取。",
   "update.checking": "正在检查更新…",
   "menu.latest_snapshot": "[F2] 最新快照",
-  "settings.clear_cache_done": "缓存已清理，语言文件与版本列表会重新获取。"
+  "settings.clear_cache_done": "缓存已清理，语言文件与版本列表会重新获取。",
+  "error.admin_required_unix": "当前不是 root 权限，请用 sudo 运行启动器后再开启。"
 }
