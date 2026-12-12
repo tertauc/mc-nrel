@@ -12,14 +12,20 @@ if [ ! -f "$BIN" ]; then
     exit 1
 fi
 
-# 去掉符号表，进一步减小体积。
-strip "$BIN" 2>/dev/null || true
+# 先去掉全部符号表。
+strip --strip-all "$BIN" 2>/dev/null || strip "$BIN" 2>/dev/null || true
 
-# 与 Windows 构建一致：UPX 最高压缩。
+# ELF 上 UPX 的 LZMA 压缩率最高，优先使用。
 if command -v upx >/dev/null 2>&1; then
     upx --lzma -9 "$BIN"
 else
-    echo "未找到 upx，已跳过压缩；安装 upx 后可获得与 Windows 接近的体积。" >&2
+    # 没有 UPX 时，用 sstrip 去掉节头，比单独 strip 更小一些。
+    if command -v sstrip >/dev/null 2>&1; then
+        sstrip "$BIN" || true
+        echo "未找到 upx，已用 sstrip 压缩；安装 upx 可进一步减小体积。" >&2
+    else
+        echo "未找到 upx，仅做了 strip；安装 upx 可获得最小体积。" >&2
+    fi
 fi
 
 case "$(uname -m)" in

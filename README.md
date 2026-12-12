@@ -52,13 +52,14 @@ NREL 是一个在终端里运行的 Minecraft 启动器，全屏文本界面，�
 xcode-select --install
 ```
 
-再安装 Rust 与可选的 UPX：
+再安装 Rust：
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 source "$HOME/.cargo/env"
-brew install upx
 ```
+
+macOS 不使用 UPX（对 Mach-O 支持有限、也不支持 arm64），脚本改用 `strip -x` 与链接器 `-dead_strip` 压缩体积，无需额外工具。
 
 然后构建：
 
@@ -112,6 +113,8 @@ chmod +x build-linux.sh
 ```
 
 输出 `dist/nrel-linux-<arch>`。运行需要系统的 OpenSSL（Debian/Ubuntu 为 `libssl3`），常见发行版默认已安装。
+
+体积处理顺序：`strip --strip-all` → UPX `--lzma -9`。没有 UPX 时改用 `sstrip` 去掉节头（若已安装），否则只保留 strip 结果。ELF 上 UPX 的 LZMA 已经是通用方案里压缩率最高的。
 
 ### 产物命名
 
