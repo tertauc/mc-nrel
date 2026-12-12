@@ -59,7 +59,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 source "$HOME/.cargo/env"
 ```
 
-macOS 不使用 UPX（对 Mach-O 支持有限、也不支持 arm64），脚本改用 `strip -x` 与链接器 `-dead_strip` 压缩体积，无需额外工具。
+脚本会先 `strip -x`，并让链接器丢弃未引用代码。UPX 自 4.2.0 起已停用 macOS（Mach-O）支持，因此 macOS 产物无法像 Windows / Linux 一样压缩，体积约为 900KB。
 
 然后构建：
 
